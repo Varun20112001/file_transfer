@@ -143,6 +143,15 @@
     </button>
     {% endif %}
   </div>
+  <div id="previewZoomControls" class="preview-zoom-controls" role="group" aria-label="Image zoom" hidden>
+    <button id="zoomOut" class="preview-action" type="button" aria-label="Zoom out" title="Zoom out">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M16 16l5 5M7.5 10.8h6.6"/></svg>
+    </button>
+    <button id="zoomReset" class="preview-action preview-zoom-reset" type="button" aria-label="Reset zoom" title="Reset zoom">1x</button>
+    <button id="zoomIn" class="preview-action" type="button" aria-label="Zoom in" title="Zoom in">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M16 16l5 5M7.5 10.8h6.6m-3.3-3.3v6.6"/></svg>
+    </button>
+  </div>
   <button id="previousMedia" class="preview-nav preview-previous" type="button" aria-label="Previous media item" title="Previous media item">‹</button>
   <div id="previewContent" class="preview-content"></div>
   <button id="nextMedia" class="preview-nav preview-next" type="button" aria-label="Next media item" title="Next media item">›</button>

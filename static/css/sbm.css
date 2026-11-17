@@ -185,6 +185,16 @@ body.transfer-page .grid-mode .browse-entry{padding-bottom:48px}
 .picker-folders{display:grid;gap:5px;max-height:42vh;overflow:auto;border:1px solid var(--line);padding:6px}
 .picker-folder{text-align:left;padding:9px;border:1px solid transparent;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
 .picker-folder:hover,.picker-folder:focus-visible{border-color:var(--ink);background:#59D9FF30}
+.preview-content.image-preview-active{overflow:hidden;touch-action:none}
+.preview-content img.preview-zoomable{will-change:transform;transform-origin:center center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;cursor:grab}
+.preview-content img.preview-zoomable.is-zoomed{cursor:move}
+.preview-zoom-controls{position:absolute;z-index:4;top:max(72px,calc(env(safe-area-inset-top) + 66px));left:max(16px,env(safe-area-inset-left));display:flex;align-items:center;gap:8px}
+.preview-zoom-controls[hidden]{display:none}
+.preview-zoom-controls .preview-action{width:42px;height:42px;background:var(--ink);color:var(--paper);border-color:var(--paper)}
+.preview-zoom-controls .preview-action:disabled{opacity:.45;cursor:not-allowed}
+.preview-zoom-controls .preview-action svg{width:21px;height:21px}
+.preview-zoom-reset{font:700 12px var(--mono)}
+@media(max-width:560px){.preview-zoom-controls{top:max(66px,calc(env(safe-area-inset-top) + 58px));left:max(10px,env(safe-area-inset-left));gap:6px}.preview-zoom-controls .preview-action{width:40px;height:40px}}
 body.transfer-page .grid-mode .browse-row:hover{background:#E8F8F7;box-shadow:3px 3px 0 var(--orange);transform:translateY(-1px)}
 body.transfer-page .grid-mode .empty-folder{grid-column:1/-1}
 body.transfer-page .grid-mode .unavailable .browse-name{text-decoration:line-through}

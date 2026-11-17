@@ -1229,14 +1229,18 @@ def thumbnail():
     return send_file(thumb_path, mimetype="image/jpeg", max_age=3600)
 
 
-def _image_preview_file(path):
-    """Return a cached, screen-sized image rendition without altering downloads."""
+def _image_preview_file(path, max_dimension=2048, quality=82):
+    """Return a cached browser-friendly rendition without altering downloads."""
     stat = os.stat(path)
-    cache_key = hashlib.sha256(f"preview:{os.path.normcase(path)}:{stat.st_size}:{stat.st_mtime_ns}".encode("utf-8")).hexdigest()
+    rendition = "full" if max_dimension is None else str(max_dimension)
+    cache_key = hashlib.sha256(
+        f"preview:{os.path.normcase(path)}:{stat.st_size}:{stat.st_mtime_ns}:{rendition}:{quality}".encode("utf-8")
+    ).hexdigest()
     try:
         with Image.open(path) as source:
             image = ImageOps.exif_transpose(source)
-            image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+            if max_dimension is not None:
+                image.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
             has_alpha = image.mode in ("RGBA", "LA") or "transparency" in image.info
             suffix = ".png" if has_alpha else ".jpg"
             cached_path = os.path.join(thumbnail_dir, cache_key + suffix)
@@ -1245,7 +1249,7 @@ def _image_preview_file(path):
                 if has_alpha:
                     image.convert("RGBA").save(temp_path, "PNG", optimize=True)
                 else:
-                    image.convert("RGB").save(temp_path, "JPEG", quality=82, optimize=True)
+                    image.convert("RGB").save(temp_path, "JPEG", quality=quality, optimize=True)
                 try:
                     os.replace(temp_path, cached_path)
                 finally:
@@ -1265,6 +1269,24 @@ def optimized_image_preview():
     if not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in IMAGE_EXTENSIONS:
         abort(415, description="image preview is not supported")
     cached_path, mimetype = _image_preview_file(path)
+    try:
+        os.utime(cached_path, None)
+    except OSError:
+        pass
+    response = send_file(cached_path, mimetype=mimetype, max_age=3600, conditional=True)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    return response
+
+
+@app.route("/api/image-preview/source")
+@login_required
+def full_resolution_image_preview():
+    """Serve a browser-compatible full-resolution preview only when zoom is used."""
+    path = resolve_drive_path(request.args.get("drive", ""), request.args.get("path", ""))
+    if not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in IMAGE_EXTENSIONS:
+        abort(415, description="image preview is not supported")
+    cached_path, mimetype = _image_preview_file(path, max_dimension=None, quality=95)
     try:
         os.utime(cached_path, None)
     except OSError:

@@ -233,6 +233,28 @@ class DriveBrowserTests(unittest.TestCase):
             self.assertEqual(rendition.getpixel((0, 0))[3], 90)
         alpha.close()
 
+    def test_full_resolution_zoom_preview_is_authenticated_and_does_not_repeat_audit(self):
+        from PIL import Image
+        path = os.path.join(self.root, "zoom.jpg")
+        Image.new("RGB", (3200, 1800), "teal").save(path, quality=96)
+        params = {"drive": self.drive[:2], "path": "zoom.jpg"}
+        recorded = self.client.post("/api/audit/preview", json=params)
+        self.assertEqual(recorded.status_code, 200)
+
+        source = self.client.get("/api/image-preview/source", query_string=params)
+        self.assertEqual(source.status_code, 200)
+        with Image.open(BytesIO(source.data)) as rendition:
+            self.assertEqual(rendition.size, (3200, 1800))
+            self.assertEqual(rendition.format, "JPEG")
+        self.assertEqual(sbm.audit_buffer.pending_count(), 1)
+
+        anonymous = sbm.app.test_client().get("/api/image-preview/source", query_string=params)
+        self.assertEqual(anonymous.status_code, 401)
+        traversal = self.client.get("/api/image-preview/source", query_string={
+            "drive": self.drive[:2], "path": "../outside.jpg",
+        })
+        self.assertEqual(traversal.status_code, 400)
+
     def test_delete_file_is_confirmed_by_api_and_audited_with_actor(self):
         self.write_file("delete me.txt", b"private file")
         response = self.client.post("/api/delete", json={"drive": self.drive[:2], "path": "delete me.txt"})

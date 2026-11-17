@@ -8,6 +8,8 @@ let browseMediaItems = [], favoriteMediaItems = [];
 let previewMediaItems = [], previewMediaIndex = -1, previewRequestId = 0, previewItem = null, previewReturnFocus = null;
 let previewBackgroundState = null;
 let previewVideoFullscreen = false;
+const MAX_IMAGE_ZOOM = 4;
+let imageZoomState = null;
 const libraryLayoutStorageKey = "sbm-library-layout";
 
 function readLibraryLayout() {
@@ -1042,8 +1044,218 @@ function recordPreviewAudit(item, requestId) {
   });
 }
 
+function updateImageZoomControls() {
+  const controls = $("previewZoomControls");
+  const state = imageZoomState;
+  controls.hidden = !state;
+  if (!state) return;
+  const zoomText = `${Math.round(state.scale * 100)}%`;
+  $("zoomReset").textContent = state.scale === 1 ? "1x" : zoomText;
+  $("zoomReset").setAttribute("aria-label", `Reset zoom, currently ${zoomText}`);
+  $("zoomOut").disabled = state.scale <= 1.01;
+  $("zoomIn").disabled = state.scale >= MAX_IMAGE_ZOOM - 0.01;
+}
+
+function clampImageOffset(state, x, y, scale = state.scale) {
+  const stage = $("previewContent");
+  const maxX = Math.max(0, (state.image.offsetWidth * scale - stage.clientWidth) / 2);
+  const maxY = Math.max(0, (state.image.offsetHeight * scale - stage.clientHeight) / 2);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, x)),
+    y: Math.max(-maxY, Math.min(maxY, y)),
+  };
+}
+
+function applyImageZoom(scale, x, y) {
+  const state = imageZoomState;
+  if (!state) return;
+  state.scale = Math.max(1, Math.min(MAX_IMAGE_ZOOM, scale));
+  if (state.scale <= 1.01) {
+    state.scale = 1;
+    x = 0;
+    y = 0;
+  }
+  const bounded = clampImageOffset(state, x, y);
+  state.x = bounded.x;
+  state.y = bounded.y;
+  state.image.style.transform = state.scale === 1
+    ? ""
+    : `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
+  state.image.classList.toggle("is-zoomed", state.scale > 1);
+  updateImageZoomControls();
+}
+
+function zoomImageAt(nextScale, clientX, clientY) {
+  const state = imageZoomState;
+  if (!state) return;
+  const stage = $("previewContent");
+  const rect = stage.getBoundingClientRect();
+  const focalX = (clientX ?? rect.left + rect.width / 2) - rect.left - rect.width / 2;
+  const focalY = (clientY ?? rect.top + rect.height / 2) - rect.top - rect.height / 2;
+  const scale = Math.max(1, Math.min(MAX_IMAGE_ZOOM, nextScale));
+  const imageX = (focalX - state.x) / state.scale;
+  const imageY = (focalY - state.y) / state.scale;
+  applyImageZoom(scale, focalX - imageX * scale, focalY - imageY * scale);
+  if (scale > 1 && !state.sourceRequested) loadFullResolutionImage(state);
+}
+
+function loadFullResolutionImage(state) {
+  state.sourceRequested = true;
+  const url = new URL("/api/image-preview/source", window.location.href);
+  url.searchParams.set("drive", state.item.drive || selectedDrive);
+  url.searchParams.set("path", state.item.path);
+  const sourceImage = new Image();
+  state.sourceImage = sourceImage;
+  sourceImage.onload = () => {
+    if (imageZoomState !== state) return;
+    state.image.src = sourceImage.src;
+    state.sourceImage = null;
+  };
+  sourceImage.onerror = () => {
+    if (imageZoomState !== state || state.sourceFailed) return;
+    state.sourceFailed = true;
+    state.sourceImage = null;
+    previewStatus("Full-resolution zoom could not load; using the fast preview.");
+  };
+  sourceImage.src = url.toString();
+}
+
+function bindImageZoom(item, image) {
+  const content = $("previewContent");
+  imageZoomState = {
+    item, image, scale: 1, x: 0, y: 0,
+    sourceRequested: false, sourceFailed: false, gesture: null,
+    lastTapAt: 0, mousePan: null,
+  };
+  content.classList.add("image-preview-active");
+  image.classList.add("preview-zoomable");
+
+  image.addEventListener("load", () => {
+    if (imageZoomState === null || imageZoomState.image !== image) return;
+    applyImageZoom(imageZoomState.scale, imageZoomState.x, imageZoomState.y);
+  });
+
+  image.addEventListener("touchstart", event => {
+    const state = imageZoomState;
+    if (!state || state.image !== image) return;
+    if (event.touches.length >= 2) {
+      const first = event.touches[0], second = event.touches[1];
+      const stageRect = content.getBoundingClientRect();
+      const centerX = (first.clientX + second.clientX) / 2 - stageRect.left - stageRect.width / 2;
+      const centerY = (first.clientY + second.clientY) / 2 - stageRect.top - stageRect.height / 2;
+      const distance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+      state.gesture = {
+        type: "pinch", distance, scale: state.scale, x: state.x, y: state.y,
+        imageX: (centerX - state.x) / state.scale,
+        imageY: (centerY - state.y) / state.scale,
+      };
+      previewTouchStart = null;
+      event.preventDefault();
+    } else if (event.touches.length === 1) {
+      const touch = event.touches[0];
+      state.gesture = {
+        type: state.scale > 1 ? "pan" : "tap",
+        clientX: touch.clientX, clientY: touch.clientY,
+        x: state.x, y: state.y, moved: false, startedAt: performance.now(),
+      };
+    }
+  }, { passive: false });
+
+  image.addEventListener("touchmove", event => {
+    const state = imageZoomState;
+    if (!state || state.image !== image || !state.gesture) return;
+    const gesture = state.gesture;
+    if (event.touches.length >= 2) {
+      if (gesture.type !== "pinch") return;
+      const first = event.touches[0], second = event.touches[1];
+      const stageRect = content.getBoundingClientRect();
+      const centerX = (first.clientX + second.clientX) / 2 - stageRect.left - stageRect.width / 2;
+      const centerY = (first.clientY + second.clientY) / 2 - stageRect.top - stageRect.height / 2;
+      const distance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+      const scale = Math.max(1, Math.min(MAX_IMAGE_ZOOM, gesture.scale * distance / Math.max(1, gesture.distance)));
+      applyImageZoom(scale, centerX - gesture.imageX * scale, centerY - gesture.imageY * scale);
+      if (scale > 1 && !state.sourceRequested) loadFullResolutionImage(state);
+      event.preventDefault();
+      return;
+    }
+    if (event.touches.length === 1 && state.scale > 1 && gesture.type !== "pinch") {
+      const touch = event.touches[0];
+      const dx = touch.clientX - gesture.clientX;
+      const dy = touch.clientY - gesture.clientY;
+      if (Math.abs(dx) + Math.abs(dy) > 3) gesture.moved = true;
+      gesture.type = "pan";
+      applyImageZoom(state.scale, gesture.x + dx, gesture.y + dy);
+      event.preventDefault();
+    }
+  }, { passive: false });
+
+  image.addEventListener("touchend", event => {
+    const state = imageZoomState;
+    if (!state || state.image !== image) return;
+    if (event.touches.length === 1 && state.scale > 1 && state.gesture?.type === "pinch") {
+      const touch = event.touches[0];
+      state.gesture = { type: "pan", clientX: touch.clientX, clientY: touch.clientY, x: state.x, y: state.y, moved: false };
+      return;
+    }
+    if (event.touches.length) return;
+    const gesture = state.gesture;
+    state.gesture = null;
+    if (!gesture || gesture.type !== "tap" || gesture.moved || event.changedTouches.length !== 1) return;
+    const touch = event.changedTouches[0];
+    if (Math.hypot(touch.clientX - gesture.clientX, touch.clientY - gesture.clientY) > 14) {
+      state.lastTapAt = 0;
+      return;
+    }
+    const now = performance.now();
+    if (now - state.lastTapAt < 320) {
+      state.lastTapAt = 0;
+      zoomImageAt(state.scale > 1 ? 1 : 2.25, touch.clientX, touch.clientY);
+    } else {
+      state.lastTapAt = now;
+    }
+  }, { passive: true });
+
+  image.addEventListener("touchcancel", () => {
+    if (imageZoomState?.image === image) imageZoomState.gesture = null;
+  }, { passive: true });
+
+  image.addEventListener("wheel", event => {
+    if (!imageZoomState || imageZoomState.image !== image) return;
+    event.preventDefault();
+    zoomImageAt(imageZoomState.scale * (event.deltaY < 0 ? 1.2 : 1 / 1.2), event.clientX, event.clientY);
+  }, { passive: false });
+
+  image.addEventListener("pointerdown", event => {
+    const state = imageZoomState;
+    if (!state || state.image !== image || event.pointerType !== "mouse" || state.scale <= 1 || event.button !== 0) return;
+    state.mousePan = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, x: state.x, y: state.y };
+    image.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  image.addEventListener("pointermove", event => {
+    const state = imageZoomState;
+    if (!state?.mousePan || state.mousePan.pointerId !== event.pointerId) return;
+    applyImageZoom(state.scale, state.mousePan.x + event.clientX - state.mousePan.clientX,
+      state.mousePan.y + event.clientY - state.mousePan.clientY);
+  });
+  const clearMousePan = event => {
+    if (imageZoomState?.mousePan?.pointerId === event.pointerId) imageZoomState.mousePan = null;
+  };
+  image.addEventListener("pointerup", clearMousePan);
+  image.addEventListener("pointercancel", clearMousePan);
+  updateImageZoomControls();
+}
+
 function clearPreviewMedia() {
   const content = $("previewContent");
+  if (imageZoomState?.sourceImage) {
+    imageZoomState.sourceImage.onload = null;
+    imageZoomState.sourceImage.onerror = null;
+    imageZoomState.sourceImage.removeAttribute("src");
+  }
+  imageZoomState = null;
+  content.classList.remove("image-preview-active");
+  $("previewZoomControls").hidden = true;
   const video = content.querySelector("video");
   if (video) {
     video.pause();
@@ -1133,7 +1345,11 @@ async function loadPreviewItem(item) {
     if (requestId !== previewRequestId) return;
     setActivePreviewItem(item);
     const content = $("previewContent");
-    const media = document.createElement("img"); media.src = result.url; media.alt = item.name;
+    const media = document.createElement("img");
+    media.alt = item.name;
+    media.draggable = false;
+    bindImageZoom(item, media);
+    media.src = result.url;
     content.append(media);
   } catch (error) {
     if (requestId === previewRequestId) $("browseStatus").textContent = error.message || "Could not open preview.";
@@ -1162,6 +1378,15 @@ async function saveOne(item) {
 
 $("previousMedia").addEventListener("click", () => movePreviewMedia(-1));
 $("nextMedia").addEventListener("click", () => movePreviewMedia(1));
+$("zoomIn").addEventListener("click", () => {
+  if (imageZoomState) zoomImageAt(imageZoomState.scale * 1.5);
+});
+$("zoomOut").addEventListener("click", () => {
+  if (imageZoomState) zoomImageAt(imageZoomState.scale / 1.5);
+});
+$("zoomReset").addEventListener("click", () => {
+  if (imageZoomState) zoomImageAt(1);
+});
 $("previewFavorite").addEventListener("click", () => {
   if (previewItem) setFavorite(previewItem, $("previewFavorite"));
 });
@@ -1203,6 +1428,9 @@ $("previewModal").addEventListener("click", event => { if (event.target === $("p
 $("previewModal").addEventListener("keydown", event => {
   if (event.key === "ArrowLeft" && previewMediaItems.length > 1) { event.preventDefault(); movePreviewMedia(-1); }
   if (event.key === "ArrowRight" && previewMediaItems.length > 1) { event.preventDefault(); movePreviewMedia(1); }
+  if (imageZoomState && (event.key === "+" || event.key === "=")) { event.preventDefault(); zoomImageAt(imageZoomState.scale * 1.5); }
+  if (imageZoomState && event.key === "-") { event.preventDefault(); zoomImageAt(imageZoomState.scale / 1.5); }
+  if (imageZoomState && event.key === "0") { event.preventDefault(); zoomImageAt(1); }
   if (event.key === "Escape") {
     const video = $("previewContent").querySelector("video");
     if (video && (document.fullscreenElement === video || previewVideoFullscreen || video.webkitDisplayingFullscreen)) return;
@@ -1222,12 +1450,17 @@ document.addEventListener("fullscreenchange", () => {
 });
 let previewTouchStart = null;
 $("previewContent").addEventListener("touchstart", event => {
-  if (previewMediaItems.length > 1 && event.touches.length === 1) previewTouchStart = event.touches[0].clientX;
+  if (event.touches.length !== 1 || (imageZoomState && imageZoomState.scale > 1.01)) {
+    previewTouchStart = null;
+    return;
+  }
+  if (previewMediaItems.length > 1) previewTouchStart = event.touches[0].clientX;
 }, { passive: true });
 $("previewContent").addEventListener("touchend", event => {
   if (previewTouchStart === null || !event.changedTouches.length) return;
   const delta = event.changedTouches[0].clientX - previewTouchStart;
   previewTouchStart = null;
+  if (imageZoomState && imageZoomState.scale > 1.01) return;
   if (Math.abs(delta) >= 45) movePreviewMedia(delta < 0 ? 1 : -1);
 }, { passive: true });
 
