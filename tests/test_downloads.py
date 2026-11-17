@@ -279,6 +279,65 @@ class DriveBrowserTests(unittest.TestCase):
             event = sbm.AuditEvent.query.filter_by(action="delete_failed", path="folder").one()
             self.assertEqual(event.user.username, "admin")
 
+    def test_logged_in_user_can_rename_folder_and_audit_old_and_new_paths(self):
+        self.write_file("old folder/nested/item.txt", b"content")
+        with sbm.app.app_context():
+            user = sbm.User(username="phoneuser", password_hash=sbm.generate_password_hash("phone-password-123"), role="user")
+            sbm.db.session.add(user)
+            sbm.db.session.commit()
+        user_client = sbm.app.test_client()
+        user_client.post("/login", data={"username": "phoneuser", "password": "phone-password-123"})
+        user_client.post("/api/favorites", json={"drive": self.drive[:2], "path": "old folder", "favorite": True})
+
+        response = user_client.post("/api/rename-folder", json={
+            "drive": self.drive[:2], "path": "old folder", "new_name": "new folder",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "new folder", "nested", "item.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "old folder")))
+        favorite = user_client.get("/api/favorites").get_json()["items"]
+        self.assertIn("new folder", {item["path"] for item in favorite})
+        with sbm.app.app_context():
+            event = sbm.AuditEvent.query.filter_by(action="rename", path="old folder").one()
+            self.assertEqual(event.new_path, "new folder")
+            self.assertEqual(event.user.username, "phoneuser")
+
+    def test_admin_can_create_and_change_destination_and_missing_folder_is_recreated(self):
+        response = self.client.post("/api/settings/save-folder/create", json={
+            "drive": self.drive[:2], "path": "", "name": "Phone uploads",
+        })
+        self.assertEqual(response.status_code, 200)
+        target = os.path.join(self.root, "Phone uploads")
+        self.assertTrue(os.path.isdir(target))
+        saved = self.client.post("/admin/settings", data={"save_dir": target}, follow_redirects=True)
+        self.assertEqual(saved.status_code, 200)
+        with sbm.app.app_context():
+            self.assertEqual(sbm.get_save_dir(), os.path.realpath(target))
+        shutil.rmtree(target)
+        with sbm.app.app_context():
+            self.assertEqual(sbm.get_save_dir(), os.path.realpath(target))
+        self.assertTrue(os.path.isdir(target))
+
+    def test_upload_keeps_its_start_destination_when_setting_changes(self):
+        old_destination = os.path.join(self.root, "before-change")
+        new_destination = os.path.join(self.root, "after-change")
+        with sbm.app.app_context():
+            sbm.db.session.add(sbm.AppSetting(key="save_dir", value=old_destination))
+            sbm.db.session.commit()
+        upload_id = "abcdefff"
+        initialized = self.client.post("/init", json={"id": upload_id, "total": 1, "size": 4, "name": "snapshot.bin"})
+        self.assertEqual(initialized.status_code, 200)
+        with sbm.app.app_context():
+            sbm.db.session.get(sbm.AppSetting, "save_dir").value = new_destination
+            sbm.db.session.commit()
+        chunk = self.client.post(f"/chunk?id={upload_id}&index=0", data=b"data")
+        self.assertEqual(chunk.status_code, 200)
+        completed = self.client.post("/complete", json={"id": upload_id})
+        self.assertEqual(completed.status_code, 200)
+        with open(os.path.join(old_destination, "snapshot.bin"), "rb") as saved_file:
+            self.assertEqual(saved_file.read(), b"data")
+        self.assertFalse(os.path.exists(os.path.join(new_destination, "snapshot.bin")))
+
     def test_delete_file_records_failed_removal(self):
         self.write_file("locked.bin", b"in use")
         with patch("sbm.os.remove", side_effect=PermissionError("locked")):
