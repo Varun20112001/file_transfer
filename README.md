@@ -146,6 +146,7 @@ python -m unittest discover -s tests -v
 ```text
 file_transfer/
 |-- sbm.py                 # Flask routes and upload/assembly logic
+|-- windows_clipboard.py   # Windows text clipboard bridge
 |-- database.py            # SQLAlchemy accounts and batched audit writer
 |-- requirements.txt       # Runtime dependencies
 |-- migrations/            # Flask-Migrate schema history
@@ -154,7 +155,8 @@ file_transfer/
 |   `-- ...               # Login and admin pages
 `-- static/
     |-- css/sbm.css        # Page styles
-    `-- js/sbm.js          # File picker, chunking, retries, and progress
+    |-- js/sbm.js          # File picker, chunking, retries, and progress
+    `-- js/clipboard_sender.js # No-login text sender and endpoint helper
 ```
 
 ## Troubleshooting

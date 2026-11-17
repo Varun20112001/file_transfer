@@ -521,7 +521,11 @@ def receive_clipboard_text():
         return jsonify(error="The JSON text field must be a string."), 400
     if not text_value or "\x00" in text_value:
         return jsonify(error="Text must be non-empty and cannot contain a null character."), 400
-    if len(text_value.encode("utf-16-le")) > MAX_CLIPBOARD_TEXT_BYTES:
+    try:
+        text_size = len(text_value.encode("utf-16-le"))
+    except UnicodeEncodeError:
+        return jsonify(error="Text contains invalid Unicode characters."), 400
+    if text_size > MAX_CLIPBOARD_TEXT_BYTES:
         return jsonify(error="Clipboard text exceeds the 256 KB limit."), 413
     peer = request.remote_addr or "unknown"
     if not _allow_clipboard_send(peer):
