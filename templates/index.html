@@ -16,6 +16,7 @@
     <p class="header-caption">Move your media<br>between nearby devices.</p>
   </header>
   <div class="signal-trail" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <nav class="public-shortcuts" aria-label="Quick tools"><a href="{{ url_for('clipboard_sender_page') }}">Send text to laptop clipboard</a></nav>
 
   {% if current_user.is_authenticated %}
   <div class="account-bar">

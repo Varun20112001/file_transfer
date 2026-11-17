@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>Send text · SBM Arcade</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/sbm.css') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/sbm-logo.png') }}">
+</head>
+<body class="transfer-page clipboard-page">
+<main>
+  <header class="site-header">
+    <img class="brand-mark" src="{{ url_for('static', filename='images/sbm-logo.png') }}" alt="" aria-hidden="true">
+    <div><p class="eyebrow">LOCAL CLIPBOARD LINK</p><h1>SBM <span>Text</span></h1></div>
+    <a class="header-caption clipboard-back" href="{{ url_for('index') }}">Back to transfers</a>
+  </header>
+  <div class="signal-trail" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+  <section class="clipboard-panel" aria-labelledby="clipboardTitle">
+    <p class="eyebrow">SEND TO LAPTOP</p>
+    <h2 id="clipboardTitle">Put text on the laptop clipboard</h2>
+    <p class="hint">Paste or type text here and send it. You can also use an iPhone Shortcut to send selected text or a shared URL.</p>
+    <label class="clipboard-label" for="clipboardText">Text or URL</label>
+    <textarea id="clipboardText" maxlength="131072" rows="7" placeholder="Paste a link, note, or any text…"></textarea>
+    <div class="clipboard-actions">
+      <span id="clipboardStatus" role="status" aria-live="polite">Ready</span>
+      <button id="sendClipboard" class="primary" type="button">Send to laptop</button>
+    </div>
+    <details class="clipboard-link-details">
+      <summary>Show the Shortcut endpoint</summary>
+      <label class="clipboard-label" for="clipboardAddress">Laptop address reachable from your iPhone</label>
+      <select id="clipboardAddress">
+        {% for address in addresses %}<option value="{{ address }}">{{ address }}</option>{% endfor %}
+      </select>
+      <div class="clipboard-endpoint" id="clipboardEndpoint">http://{{ addresses[0] }}:{{ port }}/api/clipboard</div>
+      <button id="copyClipboardEndpoint" class="ghost small" type="button">Copy endpoint</button>
+      <p class="hint">The phone and laptop need to be on a trusted local network, such as your iPhone USB hotspot connection.</p>
+    </details>
+    <p class="clipboard-warning">No sign-in is required. Anyone on a reachable local network can replace the laptop clipboard, so keep SBM on a trusted network.</p>
+  </section>
+</main>
+<script defer src="{{ url_for('static', filename='js/clipboard_sender.js') }}"></script>
+</body>
+</html>

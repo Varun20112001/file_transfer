@@ -242,3 +242,22 @@ body.transfer-page .preview-modal{overscroll-behavior:contain}
 .remote-note{margin-top:17px;padding:10px 12px;border-left:3px dotted var(--orange);color:#514769;font-size:12px}
 .remote-back{color:var(--ink);font-size:12px;font-weight:800;text-decoration-thickness:1px;text-underline-offset:3px}
 @media(max-width:560px){.remote-heading{align-items:flex-start;flex-direction:column}.remote-status{max-width:100%}.remote-touch-surface{height:40vh;height:40dvh;min-height:205px}.remote-buttons{gap:7px}.remote-button{min-height:52px}.remote-panel{padding-top:12px}}
+
+.public-shortcuts{display:flex;justify-content:flex-end;margin:0 0 12px}
+.public-shortcuts a{color:var(--ink);font-size:12px;font-weight:900;text-decoration-thickness:2px;text-underline-offset:4px}
+.clipboard-page{touch-action:pan-y}
+.clipboard-panel{padding:18px 0 8px}
+.clipboard-panel h2{margin:0 0 7px;font:900 clamp(22px,4vw,30px)/1.15 "Trebuchet MS",system-ui,sans-serif}
+.clipboard-label{display:block;margin:16px 0 6px;font-size:12px;font-weight:850}
+.clipboard-panel textarea,.clipboard-panel select{width:100%;border:2px solid var(--ink);border-radius:10px;background:var(--surface);color:var(--ink);padding:12px;font:14px/1.5 var(--mono);resize:vertical}
+.clipboard-panel textarea:focus-visible,.clipboard-panel select:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.clipboard-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.clipboard-actions span{font-size:12px;font-weight:800;color:var(--ink)}
+.clipboard-actions span.is-success{color:#12634D}.clipboard-actions span.is-error{color:#A6342A}
+.clipboard-link-details{margin-top:23px;padding:13px 0;border-top:2px dotted var(--line);border-bottom:2px dotted var(--line)}
+.clipboard-link-details summary{cursor:pointer;font:900 14px "Trebuchet MS",system-ui,sans-serif}
+.clipboard-endpoint{overflow-wrap:anywhere;border:1px solid var(--ink);border-radius:8px;background:var(--surface);padding:10px;color:var(--ink);font:12px/1.45 var(--mono)}
+.clipboard-link-details .small{margin-top:9px}
+.clipboard-warning{margin-top:19px;padding:11px 12px;border-left:4px solid var(--orange);background:#FF6B4A19;color:var(--ink);font-size:12px;font-weight:650}
+.clipboard-back{color:var(--ink);font-size:12px;font-weight:800;text-decoration-thickness:1px;text-underline-offset:3px}
+@media(max-width:560px){.public-shortcuts{justify-content:flex-start;margin-top:4px}.clipboard-panel{padding-top:11px}.clipboard-actions{align-items:stretch;flex-direction:column}.clipboard-actions button{width:100%;min-height:48px}.clipboard-endpoint{font-size:11px}}
