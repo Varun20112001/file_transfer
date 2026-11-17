@@ -43,9 +43,9 @@ Right-click the tray icon for Open admin, Show phone QR code, or Exit SBM.
 The first run opens the one-time administrator setup dialog.
 
 The data folder is created beside SBM.exe. Keep it when updating SBM; it contains
-your accounts, audit history, secret key, and cached thumbnails. Completed and
-partial transfers remain in the configured SBM_SAVE_DIR (default:
-D:\Documents\transfer).
+your accounts, audit history, secret key, cached thumbnails, and resumable upload
+staging. Completed files go to the destination selected during first-admin setup
+(initially SBM_SAVE_DIR or D:\Documents\transfer).
 '@ | Set-Content -LiteralPath (Join-Path $bundleDir 'README-Portable.txt') -Encoding utf8
 
     $portableZip = Join-Path $projectRoot 'dist\SBM-Portable.zip'
