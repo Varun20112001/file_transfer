@@ -68,6 +68,7 @@ class SBMTrayApp:
         self.sbm = sbm
         with sbm.app.app_context():
             migrate_upgrade(directory=os.path.join(os.path.dirname(sbm.__file__), "migrations"))
+            sbm.ensure_app_settings()
             sbm.ensure_setup_token()
             self.first_admin_needed = User.query.filter_by(role="admin").first() is None
             self.setup_token = sbm.get_setup_token(create=False) if self.first_admin_needed else None

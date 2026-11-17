@@ -13,17 +13,32 @@ from pillow_heif import register_heif_opener
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
-from database import db, migrate, User, AuditEvent, Favorite, audit_buffer, start_audit_flush_worker
+from sqlalchemy import or_
+from database import db, migrate, User, AuditEvent, Favorite, AppSetting, audit_buffer, start_audit_flush_worker
 
 register_heif_opener()
 
-SAVE_DIR = os.getenv("SBM_SAVE_DIR", "D:\\Django\\transfer")
-TMP_DIR = os.path.join(SAVE_DIR, ".chunks")
-DONE_FILE = os.path.join(TMP_DIR, "done.json")
-OUTGOING_DIR = os.path.join(TMP_DIR, "outgoing")
+SAVE_DIR = os.path.abspath(os.getenv("SBM_SAVE_DIR", "D:\\Documents\\transfer"))
 MAX_ZIP_FILES = 100_000            # safety limits for zip extraction
 MAX_ZIP_BYTES = 50 * 1024 ** 3     # 50 GB uncompressed
 OUTGOING_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+app = Flask(__name__,
+             template_folder=os.path.join('templates'),
+             static_folder=os.path.join('static'))
+app.instance_path = os.path.abspath(os.getenv("SBM_INSTANCE_DIR", app.instance_path))
+os.makedirs(app.instance_path, exist_ok=True)
+
+# Upload staging and outgoing archives live with SBM's writable app data, not
+# inside the user-selected destination. Destination changes therefore leave
+# resumable chunks intact.
+TRANSFER_STATE_DIR = os.path.join(app.instance_path, "transfer")
+TMP_DIR = os.path.join(TRANSFER_STATE_DIR, "chunks")
+DONE_FILE = os.path.join(TRANSFER_STATE_DIR, "done.json")
+OUTGOING_DIR = os.path.join(TRANSFER_STATE_DIR, "outgoing")
+LEGACY_TMP_DIR = os.path.join(SAVE_DIR, ".chunks")
+os.makedirs(TMP_DIR, exist_ok=True)
 os.makedirs(OUTGOING_DIR, exist_ok=True)
 
 
@@ -43,14 +58,6 @@ def cleanup_outgoing_archives():
 
 
 cleanup_outgoing_archives()
-os.makedirs(TMP_DIR, exist_ok=True)
-
-
-app = Flask(__name__,
-             template_folder=os.path.join('templates'),
-             static_folder=os.path.join('static'))
-app.instance_path = os.path.abspath(os.getenv("SBM_INSTANCE_DIR", app.instance_path))
-os.makedirs(app.instance_path, exist_ok=True)
 
 def _load_secret_key():
     configured = os.getenv("SBM_SECRET_KEY")
@@ -165,7 +172,7 @@ def safe_next_url(value):
 
 
 def resolve_save_path(relative_path=""):
-    """Resolve a browser-supplied path strictly inside SAVE_DIR."""
+    """Resolve a browser-supplied path strictly inside the configured destination."""
     if not isinstance(relative_path, str):
         abort(400, description="path must be a string")
 
@@ -182,7 +189,7 @@ def resolve_save_path(relative_path=""):
     if any(part.casefold() == ".chunks" for part in parts):
         abort(404)
 
-    root = os.path.realpath(SAVE_DIR)
+    root = os.path.realpath(get_save_dir())
     candidate = root
     for part in parts:
         candidate = os.path.join(candidate, part)
@@ -207,7 +214,7 @@ def resolve_save_path(relative_path=""):
 
 
 def relative_save_path(path):
-    return os.path.relpath(path, os.path.realpath(SAVE_DIR)).replace(os.sep, "/")
+    return os.path.relpath(path, os.path.realpath(get_save_dir())).replace(os.sep, "/")
 
 
 def collect_archive_entries(base_path, selected_paths):
@@ -273,11 +280,18 @@ def collect_archive_entries(base_path, selected_paths):
 
 
 def read_done():
-    try:
-        with open(DONE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    data = {}
+    # Read the old destination-local record file during the transition so
+    # existing completed-upload skip records remain usable.
+    for path in (os.path.join(LEGACY_TMP_DIR, "done.json"), DONE_FILE):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data.update(loaded)
+        except (OSError, ValueError):
+            continue
+    return data
 
 
 def write_done(data):
@@ -287,10 +301,10 @@ def write_done(data):
     os.replace(tmp, DONE_FILE)
 
 
-def mark_done(upload_id, rel_path):
+def mark_done(upload_id, rel_path, destination):
     with done_lock:
         data = read_done()
-        data[upload_id] = rel_path
+        data[upload_id] = {"saved": rel_path, "destination": destination}
         write_done(data)
 
 
@@ -363,7 +377,11 @@ def extract_zip(zip_path, dest_dir, zip_stem):
 
 
 def upload_dir(upload_id):
-    return os.path.join(TMP_DIR, upload_id)
+    current = os.path.join(TMP_DIR, upload_id)
+    legacy = os.path.join(LEGACY_TMP_DIR, upload_id)
+    if os.path.isdir(current) or not os.path.isdir(legacy):
+        return current
+    return legacy
 
 
 def load_meta(upload_id):
@@ -458,6 +476,97 @@ def list_fixed_drives():
     return roots
 
 
+def get_save_dir(ensure_exists=True):
+    """Return the database-configured destination, recreating it when missing."""
+    configured = SAVE_DIR
+    setting = db.session.get(AppSetting, "save_dir")
+    if setting and setting.value:
+        configured = setting.value
+    configured = os.path.abspath(os.path.expanduser(configured))
+    if ensure_exists:
+        os.makedirs(configured, exist_ok=True)
+    return configured
+
+
+def ensure_app_settings():
+    """Seed the first destination from SBM_SAVE_DIR/default and ensure it exists."""
+    setting = db.session.get(AppSetting, "save_dir")
+    if setting is None:
+        setting = AppSetting(key="save_dir", value=SAVE_DIR)
+        db.session.add(setting)
+        db.session.commit()
+    os.makedirs(setting.value, exist_ok=True)
+    return setting.value
+
+
+def validate_save_directory(path, create=False):
+    """Validate a destination as a non-reparse directory on an accessible fixed drive."""
+    if not isinstance(path, str) or not path.strip() or "\x00" in path:
+        raise ValueError("Choose a valid folder path.")
+    candidate = os.path.abspath(os.path.expanduser(path.strip()))
+    root = next((item for item in list_fixed_drives()
+                 if os.path.normcase(os.path.splitdrive(item)[0]) == os.path.normcase(os.path.splitdrive(candidate)[0])), None)
+    if root is None:
+        raise ValueError("Choose a folder on an accessible fixed drive.")
+    root_real = os.path.realpath(root)
+    current = root_real
+    relative = os.path.relpath(candidate, root_real)
+    if relative != ".":
+        for part in relative.split(os.sep):
+            if part in (".", ".."):
+                raise ValueError("Folder path must stay inside a fixed drive.")
+            current = os.path.join(current, part)
+            if os.path.lexists(current) and _is_reparse_point(current):
+                raise ValueError("Folders reached through junctions or symbolic links are not supported.")
+    if create:
+        os.makedirs(candidate, exist_ok=True)
+    if not os.path.isdir(candidate):
+        raise ValueError("That folder does not exist.")
+    resolved = os.path.realpath(candidate)
+    try:
+        if os.path.normcase(os.path.commonpath([root_real, resolved])) != os.path.normcase(root_real):
+            raise ValueError("Folder path must stay inside the selected fixed drive.")
+    except ValueError as error:
+        if str(error).startswith("Folder path"):
+            raise
+        raise ValueError("Folder path must stay inside the selected fixed drive.") from error
+    if _path_contains(os.path.realpath(app.instance_path), resolved) or _path_contains(resolved, os.path.realpath(app.instance_path)):
+        raise ValueError("The upload destination cannot overlap SBM's private application data folder.")
+    if _path_contains(os.path.realpath(LEGACY_TMP_DIR), resolved):
+        raise ValueError("The upload destination cannot be inside SBM's legacy temporary folder.")
+    probe = os.path.join(resolved, f".sbm-write-check-{uuid.uuid4().hex}")
+    try:
+        with open(probe, "xb"):
+            pass
+    except OSError as error:
+        raise ValueError("SBM cannot write to that folder.") from error
+    finally:
+        try:
+            os.remove(probe)
+        except OSError:
+            pass
+    return resolved
+
+
+def validate_folder_name(name):
+    if not isinstance(name, str):
+        raise ValueError("Enter a folder name.")
+    name = name.strip()
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+    if (not name or len(name) > 255 or name in (".", "..") or name.endswith((".", " "))
+            or any(ord(char) < 32 or char in '<>:/\\|?*"' for char in name)
+            or name.split(".", 1)[0].upper() in reserved):
+        raise ValueError("Use a valid Windows folder name without reserved characters.")
+    return name
+
+
+def _done_record(record):
+    """Read both legacy string records and destination-aware records."""
+    if isinstance(record, dict):
+        return record.get("saved", ""), record.get("destination", "")
+    return (record, SAVE_DIR) if isinstance(record, str) else ("", "")
+
+
 def _is_reparse_point(path):
     try:
         if os.path.islink(path):
@@ -499,7 +608,8 @@ def resolve_drive_path(drive, relative_path=""):
     except ValueError:
         abort(403, description="path is outside the selected drive")
 
-    internal_roots = [os.path.realpath(TMP_DIR), os.path.realpath(app.instance_path)]
+    internal_roots = [os.path.realpath(TMP_DIR), os.path.realpath(app.instance_path),
+                      os.path.realpath(LEGACY_TMP_DIR)]
     for internal in internal_roots:
         try:
             if os.path.normcase(os.path.commonpath([internal, resolved])) == os.path.normcase(internal):
@@ -507,10 +617,11 @@ def resolve_drive_path(drive, relative_path=""):
         except ValueError:
             pass
     # Keep the upload implementation's private state hidden if it is on the selected drive.
-    if os.path.normcase(os.path.splitdrive(resolved)[0]) == os.path.normcase(os.path.splitdrive(SAVE_DIR)[0]):
+    configured_save_dir = get_save_dir()
+    if os.path.normcase(os.path.splitdrive(resolved)[0]) == os.path.normcase(os.path.splitdrive(configured_save_dir)[0]):
         try:
-            if os.path.normcase(os.path.commonpath([os.path.realpath(SAVE_DIR), resolved])) == os.path.normcase(os.path.realpath(SAVE_DIR)):
-                rel = os.path.relpath(resolved, os.path.realpath(SAVE_DIR))
+            if os.path.normcase(os.path.commonpath([os.path.realpath(configured_save_dir), resolved])) == os.path.normcase(os.path.realpath(configured_save_dir)):
+                rel = os.path.relpath(resolved, os.path.realpath(configured_save_dir))
                 if rel != "." and any(part.casefold() == ".chunks" for part in rel.split(os.sep)):
                     abort(404)
         except ValueError:
@@ -540,8 +651,10 @@ def _validate_recursive_delete(path, drive_root):
         abort(400, description="a drive root cannot be deleted")
 
     protected = [os.path.realpath(TMP_DIR), os.path.realpath(app.instance_path)]
-    if os.path.normcase(os.path.splitdrive(target)[0]) == os.path.normcase(os.path.splitdrive(SAVE_DIR)[0]):
-        protected.append(os.path.realpath(os.path.join(SAVE_DIR, ".chunks")))
+    configured_save_dir = get_save_dir()
+    if os.path.normcase(os.path.splitdrive(target)[0]) == os.path.normcase(os.path.splitdrive(configured_save_dir)[0]):
+        protected.append(os.path.realpath(os.path.join(configured_save_dir, ".chunks")))
+    protected.append(os.path.realpath(LEGACY_TMP_DIR))
     for protected_path in protected:
         if _path_contains(target, protected_path) or _path_contains(protected_path, target):
             abort(403, description="folders containing SBM internal data cannot be deleted")
@@ -642,6 +755,7 @@ def setup():
             submitted = request.form.get("token", "")
             username = request.form.get("username", "").strip()
             password = request.form.get("password", "")
+            requested_save_dir = request.form.get("save_dir", "").strip() or get_save_dir()
             if not token or not hmac.compare_digest(submitted, token):
                 flash("The setup token is invalid.", "error")
             elif not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username):
@@ -649,6 +763,17 @@ def setup():
             elif len(password) < 12:
                 flash("Use a password with at least 12 characters.", "error")
             else:
+                try:
+                    destination = validate_save_directory(requested_save_dir, create=True)
+                except (OSError, ValueError) as error:
+                    flash(str(error) or "Could not create or use that folder.", "error")
+                    return render_template("setup.html", save_dir=requested_save_dir)
+                setting = db.session.get(AppSetting, "save_dir")
+                if setting is None:
+                    setting = AppSetting(key="save_dir", value=destination)
+                    db.session.add(setting)
+                else:
+                    setting.value = destination
                 user = User(username=username, password_hash=generate_password_hash(password), role="admin")
                 db.session.add(user)
                 db.session.commit()
@@ -658,7 +783,7 @@ def setup():
                     pass
                 login_user(user)
                 return redirect(url_for("index"))
-    return render_template("setup.html")
+    return render_template("setup.html", save_dir=get_save_dir())
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -715,6 +840,82 @@ def admin_users():
     return render_template("admin_users.html", users=users)
 
 
+@app.route("/admin/settings", methods=["GET", "POST"])
+@admin_required
+def admin_settings():
+    setting = db.session.get(AppSetting, "save_dir")
+    current_path = get_save_dir()
+    if request.method == "POST":
+        requested = request.form.get("save_dir", "").strip()
+        try:
+            destination = validate_save_directory(requested, create=True)
+            if setting is None:
+                setting = AppSetting(key="save_dir", value=destination)
+                db.session.add(setting)
+            else:
+                setting.value = destination
+            db.session.commit()
+            flash("Upload destination updated.", "success")
+            current_path = destination
+        except (OSError, ValueError) as error:
+            db.session.rollback()
+            flash(str(error) or "Could not update the upload destination.", "error")
+            current_path = requested
+    return render_template("admin_settings.html", save_dir=current_path,
+                           drives=[drive[:2] for drive in list_fixed_drives()])
+
+
+@app.route("/api/settings/save-folder/browse")
+@admin_required
+def browse_save_folder_picker():
+    drive = request.args.get("drive", "")
+    path = request.args.get("path", "")
+    directory = resolve_drive_path(drive, path)
+    if not os.path.isdir(directory):
+        abort(400, description="path is not a folder")
+    root = next(item for item in list_fixed_drives() if item[:2].casefold() == drive.casefold())
+    folders = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False) and not _is_reparse_point(entry.path):
+                        relative = drive_relative_path(root, entry.path)
+                        resolve_drive_path(drive, relative)
+                        folders.append({"name": entry.name, "path": relative})
+                except HTTPException:
+                    continue
+                except OSError:
+                    continue
+    except OSError:
+        abort(403, description="cannot read folder")
+    folders.sort(key=lambda item: item["name"].casefold())
+    return jsonify(drive=drive[:2].upper(), path=drive_relative_path(root, directory), folders=folders)
+
+
+@app.route("/api/settings/save-folder/create", methods=["POST"])
+@admin_required
+def create_save_folder():
+    body = request.get_json(silent=True) or {}
+    drive, path = body.get("drive", ""), body.get("path", "")
+    parent = resolve_drive_path(drive, path)
+    if not os.path.isdir(parent):
+        abort(400, description="parent path is not a folder")
+    try:
+        name = validate_folder_name(body.get("name", ""))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    target = os.path.join(parent, name)
+    if os.path.lexists(target):
+        return jsonify(error="A file or folder with that name already exists."), 409
+    try:
+        os.mkdir(target)
+    except OSError as error:
+        return jsonify(error=f"Could not create folder: {error}"), 409
+    root = next(item for item in list_fixed_drives() if item[:2].casefold() == drive.casefold())
+    return jsonify(ok=True, name=name, path=drive_relative_path(root, target))
+
+
 @app.route("/admin/audit")
 @admin_required
 def admin_audit():
@@ -724,12 +925,14 @@ def admin_audit():
     action = request.args.get("action", "")
     username = request.args.get("username", "").strip()
     path_filter = request.args.get("path", "").strip()
-    if action in ("preview", "download", "delete", "delete_attempt", "delete_failed"):
+    if action in ("preview", "download", "delete", "delete_attempt", "delete_failed",
+                  "rename", "rename_attempt", "rename_failed"):
         query = query.filter(AuditEvent.action == action)
     if username:
         query = query.filter(User.username.ilike(f"%{username}%"))
     if path_filter:
-        query = query.filter(AuditEvent.path.ilike(f"%{path_filter}%"))
+        query = query.filter(or_(AuditEvent.path.ilike(f"%{path_filter}%"),
+                                 AuditEvent.new_path.ilike(f"%{path_filter}%")))
     pagination = query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).paginate(page=page, per_page=50, error_out=False)
     return render_template("admin_audit.html", events=pagination.items, pagination=pagination,
                            filters={"action": action, "username": username, "path": path_filter})
@@ -879,6 +1082,76 @@ def delete_file():
     return jsonify(ok=True, deleted=True, drive=normalized_drive, path=normalized_path,
                    deleted_type="folder" if is_directory else "file",
                    deleted_by=current_user.username, audit_recorded=audit_recorded)
+
+
+@app.route("/api/rename-folder", methods=["POST"])
+@login_required
+def rename_folder():
+    body = request.get_json(silent=True) or {}
+    drive, relative_path = body.get("drive", ""), body.get("path", "")
+    try:
+        new_name = validate_folder_name(body.get("new_name", ""))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    folder = resolve_drive_path(drive, relative_path)
+    if not os.path.isdir(folder):
+        return jsonify(error="Only folders can be renamed."), 400
+    root = next(item for item in list_fixed_drives() if item[:2].casefold() == drive.casefold())
+    if os.path.normcase(os.path.realpath(folder)) == os.path.normcase(os.path.realpath(root)):
+        return jsonify(error="A drive root cannot be renamed."), 400
+    configured_destination = os.path.realpath(get_save_dir())
+    if _path_contains(folder, configured_destination):
+        return jsonify(error="The configured upload folder and its parent folders cannot be renamed.") , 409
+    parent = os.path.dirname(folder)
+    target = os.path.join(parent, new_name)
+    if os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(target)):
+        return jsonify(error="That is already the folder's name."), 400
+    if os.path.lexists(target):
+        return jsonify(error="A file or folder with that name already exists."), 409
+    normalized_drive = drive[:2].upper()
+    old_path = drive_relative_path(root, folder).replace("\\", "/")
+    new_path = drive_relative_path(root, target).replace("\\", "/")
+    event = AuditEvent(user_id=current_user.id, action="rename_attempt", drive=normalized_drive,
+                       path=old_path, new_path=new_path, created_at=datetime.now(timezone.utc))
+    db.session.add(event)
+    db.session.commit()
+    try:
+        os.rename(folder, target)
+    except OSError as error:
+        event.action = "rename_failed"
+        db.session.commit()
+        return jsonify(error=f"Could not rename folder: {error}"), 409
+
+    try:
+        old_prefix = old_path.casefold().rstrip("/")
+        for favorite in Favorite.query.filter_by(drive=normalized_drive).all():
+            saved_path = favorite.path.replace("\\", "/")
+            folded = saved_path.casefold()
+            if folded == old_prefix or folded.startswith(old_prefix + "/"):
+                updated_path = new_path + saved_path[len(old_path):]
+                duplicate = Favorite.query.filter_by(user_id=favorite.user_id, drive=normalized_drive,
+                                                     path=updated_path).first()
+                if duplicate and duplicate.id != favorite.id:
+                    db.session.delete(favorite)
+                else:
+                    favorite.path = updated_path
+        event.action = "rename"
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        audit_recorded = False
+        try:
+            os.rename(target, folder)
+            event.action = "rename_failed"
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Folder rename completed but its database update could not be finalized")
+        return jsonify(ok=True, renamed=True, drive=normalized_drive, old_path=old_path,
+                       new_path=new_path, audit_recorded=audit_recorded,
+                       warning="Folder was renamed, but favorite or audit updates need attention."), 200
+    return jsonify(ok=True, renamed=True, drive=normalized_drive, old_path=old_path,
+                   new_path=new_path, audit_recorded=True)
 
 
 @app.route("/api/favorites")
@@ -1159,8 +1432,10 @@ def init():
     if data.get("force"):
         clear_done(upload_id)
     else:
-        saved = read_done().get(upload_id)
-        if saved and os.path.exists(os.path.join(SAVE_DIR, *saved.split("/"))):
+        saved, saved_root = _done_record(read_done().get(upload_id))
+        if saved and saved_root and os.path.exists(os.path.join(saved_root, *saved.split("/"))):
+            return jsonify(done=True, saved=saved)
+        if saved and not saved_root and os.path.exists(os.path.join(get_save_dir(), *saved.split("/"))):
             return jsonify(done=True, saved=saved)
 
     total = int(data["total"])
@@ -1175,7 +1450,14 @@ def init():
 
     os.makedirs(d, exist_ok=True)
     if meta is None:
-        meta = {"parts": safe_parts(data.get("name", "")), "size": size, "total": total}
+        meta = {"parts": safe_parts(data.get("name", "")), "size": size, "total": total,
+                "destination": get_save_dir()}
+        with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+    elif not meta.get("destination"):
+        # A pre-upgrade resumable upload has no destination snapshot. Bind it to
+        # the current setting once, then keep that choice stable from here on.
+        meta["destination"] = get_save_dir()
         with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f)
     return jsonify(received=received_chunks(upload_id, meta["total"]))
@@ -1218,7 +1500,7 @@ def complete():
         meta = load_meta(upload_id)
         if meta is None:
             # Might be a repeated call after a successful assemble.
-            saved = read_done().get(upload_id)
+            saved, _saved_root = _done_record(read_done().get(upload_id))
             if saved:
                 return jsonify(saved=saved)
             return jsonify(error="unknown upload"), 404
@@ -1242,8 +1524,14 @@ def complete():
 
         assembly_seconds = time.perf_counter() - assembly_started
 
-        # Recreate the folder structure inside SAVE_DIR (parts are already sanitised).
-        dest_dir = os.path.join(SAVE_DIR, *parts[:-1])
+        # An upload keeps the destination it captured at /init, even if an
+        # administrator changes the default while chunks are arriving.
+        destination = os.path.abspath(meta.get("destination") or get_save_dir())
+        try:
+            os.makedirs(destination, exist_ok=True)
+        except OSError as e:
+            return jsonify(error=f"cannot create destination folder: {e}"), 409
+        dest_dir = os.path.join(destination, *parts[:-1])
         try:
             os.makedirs(dest_dir, exist_ok=True)
         except OSError as e:
@@ -1274,7 +1562,7 @@ def complete():
             finally:
                 result["timings"]["extraction_seconds"] = round(time.perf_counter() - extraction_started, 4)
 
-        mark_done(upload_id, done_rel)
+        mark_done(upload_id, done_rel, destination)
         shutil.rmtree(d, ignore_errors=True)
         return jsonify(result)
 
@@ -1282,6 +1570,7 @@ def complete():
 if __name__ == "__main__":
     with app.app_context():
         migrate_upgrade(directory=os.path.join(os.path.dirname(__file__), "migrations"))
+        ensure_app_settings()
         ensure_setup_token()
     start_audit_flush_worker(app, interval_seconds=300)
     start_thumbnail_cleanup_worker()

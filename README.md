@@ -53,18 +53,18 @@ To build the portable ZIP:
 
 The output is `dist\SBM-Portable.zip`. Extract it and start `SBM.exe`; the server appears in the Windows notification area. Keep the `data` folder created beside the executable when replacing the app files.
 
-Packaged builds store the database, signing key, cached thumbnails, and log in a writable user-data folder: beside `SBM.exe` in portable mode, or `%LOCALAPPDATA%\SBM` after installation. Your transferred files stay in `SBM_SAVE_DIR` (default `D:\Documents\transfer`). The tray app continues to listen on port 8000; allow SBM through Windows Firewall on the private network used by the phone. Exit from the tray menu to stop the server cleanly.
+Packaged builds store the database, signing key, cached thumbnails, upload staging, and log in a writable user-data folder: beside `SBM.exe` in portable mode, or `%LOCALAPPDATA%\SBM` after installation. The upload destination is stored in the SBM database and is selected during first-admin setup; it initially uses `SBM_SAVE_DIR` when set, otherwise `D:\Documents\transfer`. An admin can change it later from **Settings**. The tray app continues to listen on port 8000; allow SBM through Windows Firewall on the private network used by the phone. Exit from the tray menu to stop the server cleanly.
 
 The portable package includes Python and the required application files. No Python installation is needed on the target laptop. This is a Windows build and should be rebuilt after changing Python dependencies, templates, static assets, or migrations.
 
-To save somewhere other than the default `D:\Documents\transfer`, set `SBM_SAVE_DIR` before starting the app:
+To choose an initial destination other than the default `D:\Documents\transfer`, set `SBM_SAVE_DIR` before the first start. After setup, the database value is authoritative and can be changed from **Settings**:
 
 ```powershell
 $env:SBM_SAVE_DIR = 'D:\Documents\transfer'
 python sbm.py
 ```
 
-`sbm.py` reads the `SBM_SAVE_DIR` environment variable directly. It does not load a `.env` file by itself.
+`sbm.py` reads the `SBM_SAVE_DIR` environment variable directly. It does not load a `.env` file by itself. SBM creates the configured folder at startup or when handling an upload if it was removed. Changing the destination does not move existing files; uploads already in progress finish in the destination captured when they started.
 
 ## Transfer from an iPhone
 
@@ -94,7 +94,7 @@ The page displays upload rate and an end-to-end average. The server reports asse
 4. Use **Save to phone** for one original file. Select multiple files or a folder to receive one ZIP; ZIP contents are stored without recompression and retain paths relative to the current folder.
 5. Safari downloads appear in Files. To add photos or videos to Photos, save them from Files.
 
-Admins can delete individual files with the **×** control at the right of a file row. SBM asks for confirmation, does not allow deleting folders from this browser, and records the signed-in admin, drive, path, and time in the audit history. Failed removals and interrupted audit outcomes are marked separately. Deletion is permanent.
+Signed-in users can rename folders from Browse or Favorites; SBM records the user, time, drive, old path, new path, and outcome in the audit history. The configured upload folder and its parent folders cannot be renamed. Admins can delete files or folders with the **×** control; folder deletion is recursive and permanent, asks for confirmation, and records the signed-in admin and outcome.
 
 Direct file downloads use HTTP range responses where supported. SBM creates a short-lived user-bound ticket and records one download request when the user starts the download; range/resume requests do not create duplicate audit rows. Preview and ZIP requests are audited, with one row per file included in a ZIP. The admin **Audit** page can filter and page through history. Most audit events are bulk-written every 20 records or five minutes and flushed before the audit page loads and on clean shutdown; delete events are written immediately before a removal and their outcome is updated afterward. An abrupt process crash can leave a delete outcome marked pending or lose other events still waiting in memory. A download request does not prove that the phone saved the full file.
 
