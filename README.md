@@ -100,6 +100,20 @@ While signed in, open **Remote mouse** from the transfer page. Tap **Connect tou
 
 Any signed-in SBM account can control the laptop, and only one phone can control it at a time. Keep SBM on a trusted private network. The remote mouse uses the laptop's Windows input API and does not add a Python package. This first version uses touch input over SBM's existing HTTP connection; phone motion/gyroscope control is not included because browser sensor access requires a secure context.
 
+## Send text or URLs to the laptop clipboard
+
+Open **Text to laptop clipboard** on the transfer page, paste or type text, and tap **Send to laptop**. SBM replaces the Windows clipboard text; it does not save clipboard contents in the database or log them. This page and the API do not require an account.
+
+### Create an iPhone Share Sheet Shortcut
+
+1. Connect the iPhone to the same trusted network as SBM (including the iPhone USB hotspot connection). Open `http://<laptop-ip>:8000/clipboard` on the iPhone. Expand **Show the Shortcut endpoint**, choose the laptop IP the phone can reach, and copy the displayed `http://<laptop-ip>:8000/api/clipboard` address.
+2. In the iPhone **Shortcuts** app, create a shortcut and open its Details. Turn on **Show in Share Sheet** and allow **Text** and **URLs** as input types. Apple documents running shortcuts from another app’s Share Sheet [here](https://support.apple.com/guide/shortcuts/ios/apd163eb9f95/9.0/ios/26).
+3. Add **Get Contents of URL**. Set its URL to the endpoint copied above. Open the action’s options, set **Method** to `POST`, and set **Request Body** to `JSON` with key `text` and value **Shortcut Input**. Apple’s guide describes configuring POST and JSON request bodies [here](https://support.apple.com/guide/shortcuts/ios/apd58d46713f/ios).
+4. Optionally add **Show Result** after the request, then save the shortcut with a name such as **Send to SBM**.
+5. In Safari or another app, select a URL or text, tap **Share**, choose **Send to SBM**, and then paste on the laptop. For a URL, use the IP address for the current network; if the laptop’s address changes, update the Shortcut endpoint.
+
+The endpoint accepts up to 256 KB per request, allows 30 sends per minute per device, and only accepts requests from local/private IP addresses. It is still unauthenticated and uses HTTP, so another device on the same trusted network can replace the clipboard. Do not expose port 8000 to the public internet.
+
 Signed-in users can rename folders from Browse or Favorites; SBM records the user, time, drive, old path, new path, and outcome in the audit history. The configured upload folder and its parent folders cannot be renamed. Admins can delete files or folders with the **×** control; folder deletion is recursive and permanent, asks for confirmation, and records the signed-in admin and outcome.
 
 Direct file downloads use HTTP range responses where supported. SBM creates a short-lived user-bound ticket and records one download request when the user starts the download; range/resume requests do not create duplicate audit rows. Preview and ZIP requests are audited, with one row per file included in a ZIP. The admin **Audit** page can filter and page through history. Most audit events are bulk-written every 20 records or five minutes and flushed before the audit page loads and on clean shutdown; delete events are written immediately before a removal and their outcome is updated afterward. An abrupt process crash can leave a delete outcome marked pending or lose other events still waiting in memory. A download request does not prove that the phone saved the full file.
@@ -115,7 +129,7 @@ By default, completed files go to `D:\Documents\transfer`. The app creates a `.c
 ## Network and safety notes
 
 - SBM listens on all network interfaces at port `8000`. Windows Firewall may ask whether Python can accept connections; allow it only on the private network you intend to use.
-- The upload flow remains available without login for compatibility. The drive browser, previews, downloads, accounts, audit history, and remote mouse require an account. Any signed-in account can control the laptop cursor while connected. Run SBM only on a trusted private network and do not expose port 8000 to the public internet.
+- The upload flow and clipboard sender remain available without login for compatibility. The clipboard endpoint can replace the Windows clipboard from a local/private IP, is limited to 256 KB and 30 sends per minute per device, and does not save or log sent text. The drive browser, previews, downloads, accounts, audit history, and remote mouse require an account. Any signed-in account can control the laptop cursor while connected. Run SBM only on a trusted private network and do not expose port 8000 to the public internet.
 - Drive browsing is limited to files accessible to the SBM process. It does not elevate permissions. Path traversal, symlinks/junctions, and SBM's internal state are excluded.
 - Login sessions and passwords travel over the existing HTTP connection. Use this only on a trusted local connection; SBM does not add HTTPS.
 - Transfers use HTTP. The server sanitizes uploaded path components and extracts ZIP entries within the destination tree. ZIP extraction is limited to 100,000 files and 50 GB of uncompressed content.
