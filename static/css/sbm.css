@@ -172,6 +172,19 @@ body.transfer-page .grid-mode .browse-meta{font-size:10px;overflow-wrap:anywhere
 body.transfer-page .grid-mode .favorite-button{position:absolute;z-index:1;top:7px;right:7px;width:38px;height:38px;border:1px solid var(--ink);border-radius:8px;background:var(--surface);box-shadow:1px 1px 0 var(--ink)}
 body.transfer-page .grid-mode .browse-select{position:absolute;z-index:1;top:15px;left:10px;width:19px;height:19px;margin:0;accent-color:var(--orange)}
 body.transfer-page .grid-mode .delete-button{position:absolute;z-index:1;right:7px;bottom:7px;width:35px;height:35px;border:1px solid var(--ink);border-radius:8px;background:var(--surface);color:var(--ink)}
+body.transfer-page .rename-button{flex:none;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:3px;background:transparent;color:var(--ink);font-size:19px;line-height:1;cursor:pointer}
+body.transfer-page .rename-button:hover:not(:disabled){background:#59D9FF55;border-color:var(--ink)}
+body.transfer-page .rename-button:disabled{opacity:.5;cursor:wait}
+body.transfer-page .grid-mode .rename-button{position:absolute;z-index:1;left:7px;bottom:7px;width:35px;height:35px;border:1px solid var(--ink);border-radius:8px;background:var(--surface);color:var(--ink)}
+body.transfer-page .grid-mode .browse-entry{padding-bottom:48px}
+.settings-actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.settings-picker-nav{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.settings-picker-nav label,.settings-actions label{display:grid;gap:6px;min-width:160px;font-size:13px;font-weight:700}
+.settings-picker-nav select,.settings-actions input{font:inherit;padding:9px;border:2px solid var(--ink);border-radius:8px;background:#fffdf6;color:var(--ink)}
+.settings-picker-nav code{flex:1;min-width:220px;overflow-wrap:anywhere;padding:9px 0;font:12px var(--mono)}
+.picker-folders{display:grid;gap:5px;max-height:42vh;overflow:auto;border:1px solid var(--line);padding:6px}
+.picker-folder{text-align:left;padding:9px;border:1px solid transparent;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+.picker-folder:hover,.picker-folder:focus-visible{border-color:var(--ink);background:#59D9FF30}
 body.transfer-page .grid-mode .browse-row:hover{background:#E8F8F7;box-shadow:3px 3px 0 var(--orange);transform:translateY(-1px)}
 body.transfer-page .grid-mode .empty-folder{grid-column:1/-1}
 body.transfer-page .grid-mode .unavailable .browse-name{text-decoration:line-through}
