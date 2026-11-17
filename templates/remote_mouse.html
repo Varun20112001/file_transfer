@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token_value }}">
+  <meta name="color-scheme" content="light">
+  <title>Remote mouse · SBM Arcade</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/sbm.css') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/sbm-logo.png') }}">
+</head>
+<body class="transfer-page remote-mouse-page">
+<main>
+  <header class="site-header">
+    <img class="brand-mark" src="{{ url_for('static', filename='images/sbm-logo.png') }}" alt="" aria-hidden="true">
+    <div><p class="eyebrow">LOCAL CONTROL LINK</p><h1>SBM <span>Remote</span></h1></div>
+    <a class="header-caption remote-back" href="{{ url_for('index') }}">Back to transfers</a>
+  </header>
+  <div class="signal-trail" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+  <section class="remote-panel" aria-labelledby="remoteTitle">
+    <div class="remote-heading">
+      <div><p class="eyebrow">PHONE TOUCHPAD</p><h2 id="remoteTitle">Control this laptop</h2></div>
+      <span id="remoteStatus" class="remote-status" role="status" aria-live="polite">Not connected</span>
+    </div>
+    <p class="hint">Start the link, then slide one finger to move the cursor. Use two fingers to scroll.</p>
+    <button id="remoteStart" class="primary remote-start" type="button">Connect touchpad</button>
+    <div id="remoteControls" class="remote-controls" hidden>
+      <div id="touchSurface" class="remote-touch-surface" role="application" aria-label="Touchpad. Slide one finger to move the cursor; slide two fingers to scroll." tabindex="0">
+        <span class="touch-orbit" aria-hidden="true"></span>
+        <span class="touch-instruction">SLIDE TO MOVE<br><small>TWO FINGERS TO SCROLL</small></span>
+      </div>
+      <div class="remote-buttons" aria-label="Mouse controls">
+        <button class="ghost remote-button" id="leftClick" type="button">Left click</button>
+        <button class="ghost remote-button" id="rightClick" type="button">Right click</button>
+        <button class="ghost remote-button remote-drag" id="dragToggle" type="button" aria-pressed="false">Hold to drag</button>
+      </div>
+      <button id="remoteStop" class="remote-stop" type="button">Stop remote control</button>
+    </div>
+    <p class="remote-note">Mouse control is available to signed-in SBM users on this laptop’s local network. The link stops automatically if the phone disconnects.</p>
+  </section>
+</main>
+<script defer src="{{ url_for('static', filename='js/remote_mouse.js') }}"></script>
+</body>
+</html>

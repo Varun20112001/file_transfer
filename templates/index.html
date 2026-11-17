@@ -20,6 +20,7 @@
   {% if current_user.is_authenticated %}
   <div class="account-bar">
     <span>Signed in as <b>{{ current_user.username }}</b></span>
+    <a href="{{ url_for('remote_mouse_page') }}">Remote mouse</a>
     {% if current_user.role == 'admin' %}<a href="{{ url_for('admin_settings') }}">Settings</a><a href="{{ url_for('admin_users') }}">Accounts</a><a href="{{ url_for('admin_audit') }}">Audit</a>{% endif %}
     <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token_value }}"><button class="ghost small">Sign out</button></form>
   </div>

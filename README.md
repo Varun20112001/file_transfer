@@ -94,6 +94,12 @@ The page displays upload rate and an end-to-end average. The server reports asse
 4. Use **Save to phone** for one original file. Select multiple files or a folder to receive one ZIP; ZIP contents are stored without recompression and retain paths relative to the current folder.
 5. Safari downloads appear in Files. To add photos or videos to Photos, save them from Files.
 
+## Use your phone as a laptop mouse
+
+While signed in, open **Remote mouse** from the transfer page. Tap **Connect touchpad**, slide one finger on the large pad to move the Windows cursor, and use two fingers to scroll. The left/right controls click; **Hold to drag** keeps the left mouse button down until released. Tap **Stop remote control** when finished. The control link also expires after 12 seconds without a heartbeat and releases any held mouse button.
+
+Any signed-in SBM account can control the laptop, and only one phone can control it at a time. Keep SBM on a trusted private network. The remote mouse uses the laptop's Windows input API and does not add a Python package. This first version uses touch input over SBM's existing HTTP connection; phone motion/gyroscope control is not included because browser sensor access requires a secure context.
+
 Signed-in users can rename folders from Browse or Favorites; SBM records the user, time, drive, old path, new path, and outcome in the audit history. The configured upload folder and its parent folders cannot be renamed. Admins can delete files or folders with the **×** control; folder deletion is recursive and permanent, asks for confirmation, and records the signed-in admin and outcome.
 
 Direct file downloads use HTTP range responses where supported. SBM creates a short-lived user-bound ticket and records one download request when the user starts the download; range/resume requests do not create duplicate audit rows. Preview and ZIP requests are audited, with one row per file included in a ZIP. The admin **Audit** page can filter and page through history. Most audit events are bulk-written every 20 records or five minutes and flushed before the audit page loads and on clean shutdown; delete events are written immediately before a removal and their outcome is updated afterward. An abrupt process crash can leave a delete outcome marked pending or lose other events still waiting in memory. A download request does not prove that the phone saved the full file.
@@ -109,7 +115,7 @@ By default, completed files go to `D:\Documents\transfer`. The app creates a `.c
 ## Network and safety notes
 
 - SBM listens on all network interfaces at port `8000`. Windows Firewall may ask whether Python can accept connections; allow it only on the private network you intend to use.
-- The upload flow remains available without login for compatibility. The drive browser, previews, downloads, accounts, and audit history require an account. Run SBM only on a trusted private network and do not expose port 8000 to the public internet.
+- The upload flow remains available without login for compatibility. The drive browser, previews, downloads, accounts, audit history, and remote mouse require an account. Any signed-in account can control the laptop cursor while connected. Run SBM only on a trusted private network and do not expose port 8000 to the public internet.
 - Drive browsing is limited to files accessible to the SBM process. It does not elevate permissions. Path traversal, symlinks/junctions, and SBM's internal state are excluded.
 - Login sessions and passwords travel over the existing HTTP connection. Use this only on a trusted local connection; SBM does not add HTTPS.
 - Transfers use HTTP. The server sanitizes uploaded path components and extracts ZIP entries within the destination tree. ZIP extraction is limited to 100,000 files and 50 GB of uncompressed content.

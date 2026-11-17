@@ -53,6 +53,7 @@ class SBMTrayApp:
         self.server_thread = None
         self.audit_worker = None
         self.thumbnail_worker = None
+        self.remote_control_worker = None
         self._start_server()
 
     @property
@@ -75,6 +76,7 @@ class SBMTrayApp:
         self.server = make_server("0.0.0.0", PORT, sbm.app, threaded=True)
         self.audit_worker = start_audit_flush_worker(sbm.app, interval_seconds=300)
         self.thumbnail_worker = sbm.start_thumbnail_cleanup_worker()
+        self.remote_control_worker = sbm.start_remote_control_cleanup_worker()
         self.server_thread = threading.Thread(target=self.server.serve_forever,
                                               name="sbm-http-server", daemon=True)
         self.server_thread.start()
@@ -123,6 +125,8 @@ class SBMTrayApp:
                 self.audit_worker.shutdown()
             if self.thumbnail_worker:
                 self.thumbnail_worker.shutdown()
+            if self.remote_control_worker:
+                self.remote_control_worker.shutdown()
             if self.server:
                 self.server.shutdown()
             if self.server_thread:

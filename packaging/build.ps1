@@ -2,6 +2,11 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $venvPython = Join-Path $projectRoot '.venv\Scripts\python.exe'
+$stageRoot = Join-Path $projectRoot 'build\portable-stage'
+$stageBundle = Join-Path $stageRoot 'SBM'
+$packageRoot = Join-Path $projectRoot 'build\portable-package'
+$packageBundle = Join-Path $packageRoot 'SBM'
+$liveBundle = Join-Path $projectRoot 'dist\SBM'
 if (-not (Test-Path -LiteralPath $venvPython)) {
     throw "Create the project virtual environment first: $venvPython was not found."
 }
@@ -13,7 +18,7 @@ try {
 
     $bundleArgs = @(
         '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed', '--onedir',
-        '--name', 'SBM', '--distpath', 'dist', '--workpath', 'build\pyinstaller',
+        '--name', 'SBM', '--distpath', $stageRoot, '--workpath', 'build\pyinstaller',
         '--icon', 'static\images\sbm-app.ico',
         '--add-data', 'templates;templates',
         '--add-data', 'static;static',
@@ -33,8 +38,7 @@ try {
     & $venvPython @bundleArgs
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build SBM.' }
 
-    $bundleDir = Join-Path $projectRoot 'dist\SBM'
-    Set-Content -LiteralPath (Join-Path $bundleDir 'portable.mode') -Value 'SBM portable mode' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $stageBundle 'portable.mode') -Value 'SBM portable mode' -Encoding ascii
     @'
 SBM Portable
 
@@ -42,15 +46,46 @@ Run SBM.exe. It stays in the Windows notification area (system tray).
 Right-click the tray icon for Open admin, Show phone QR code, or Exit SBM.
 The first run opens the one-time administrator setup dialog.
 
-The data folder is created beside SBM.exe. Keep it when updating SBM; it contains
-your accounts, audit history, secret key, cached thumbnails, and resumable upload
-staging. Completed files go to the destination selected during first-admin setup
-(initially SBM_SAVE_DIR or D:\Documents\transfer).
-'@ | Set-Content -LiteralPath (Join-Path $bundleDir 'README-Portable.txt') -Encoding utf8
+While signed in, open Remote mouse from the transfer page to use a phone
+touchpad to control the laptop cursor. One finger moves, two fingers scroll,
+and the on-screen buttons click or drag.
+
+The data folder is created beside SBM.exe on first launch. Keep it when updating;
+it contains accounts, audit history, the secret key, cached thumbnails, and
+resumable upload staging. Completed files go to the destination selected during
+first-admin setup (initially SBM_SAVE_DIR or D:\Documents\transfer).
+'@ | Set-Content -LiteralPath (Join-Path $stageBundle 'README-Portable.txt') -Encoding utf8
+
+    # Package clean staged files so local accounts and secrets never enter the ZIP.
+    $resolvedBuildRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'build'))
+    $resolvedPackageRoot = [System.IO.Path]::GetFullPath($packageRoot)
+    $expectedPackageRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'build\portable-package'))
+    if ($resolvedPackageRoot -ne $expectedPackageRoot -or -not $resolvedPackageRoot.StartsWith($resolvedBuildRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to replace package staging outside the build directory: $resolvedPackageRoot"
+    }
+    if (Test-Path -LiteralPath $packageRoot) { Remove-Item -LiteralPath $packageRoot -Recurse -Force }
+    New-Item -ItemType Directory -Path $packageRoot | Out-Null
+    New-Item -ItemType Directory -Path $packageBundle | Out-Null
+    Copy-Item -Path (Join-Path $stageBundle '*') -Destination $packageBundle -Recurse -Force
+
+    # Refresh the runnable folder while leaving its live data directory untouched.
+    $resolvedLiveBundle = [System.IO.Path]::GetFullPath($liveBundle)
+    $expectedLiveBundle = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'dist\SBM'))
+    if ($resolvedLiveBundle -ne $expectedLiveBundle) { throw "Unexpected portable app path: $resolvedLiveBundle" }
+    if (-not (Test-Path -LiteralPath $liveBundle)) { New-Item -ItemType Directory -Path $liveBundle | Out-Null }
+    $oldInternal = Join-Path $liveBundle '_internal'
+    if (Test-Path -LiteralPath $oldInternal) {
+        $expectedInternal = [System.IO.Path]::GetFullPath((Join-Path $liveBundle '_internal'))
+        if ([System.IO.Path]::GetFullPath($oldInternal) -ne $expectedInternal) { throw "Unexpected app directory: $oldInternal" }
+        Remove-Item -LiteralPath $oldInternal -Recurse -Force
+    }
+    $oldExe = Join-Path $liveBundle 'SBM.exe'
+    if (Test-Path -LiteralPath $oldExe) { Remove-Item -LiteralPath $oldExe -Force }
+    Copy-Item -Path (Join-Path $stageBundle '*') -Destination $liveBundle -Recurse -Force
 
     $portableZip = Join-Path $projectRoot 'dist\SBM-Portable.zip'
     if (Test-Path -LiteralPath $portableZip) { Remove-Item -LiteralPath $portableZip -Force }
-    Compress-Archive -Path $bundleDir -DestinationPath $portableZip -CompressionLevel Optimal
+    Compress-Archive -Path $packageBundle -DestinationPath $portableZip -CompressionLevel Optimal
     Write-Host "Portable package created: $portableZip"
 } finally {
     Pop-Location
