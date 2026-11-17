@@ -505,6 +505,7 @@ let libraryView = "browse";
 const selectedDownloadItems = new Map();
 const browseCache = new Map();
 const browseScrollPositions = new Map();
+let browseItemsData = [];
 let browseRequestId = 0;
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
@@ -575,6 +576,7 @@ function writeBrowseHistory(drive, path, replace = false) {
 function navigateBrowse(drive, path, options = {}) {
   const targetPath = String(path || "").replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
   const sameLocation = browseStateKey(drive, targetPath) === browseStateKey(selectedDrive, browsePath);
+  if (!sameLocation) resetBrowseFilters();
   if (browseLoaded) {
     browseScrollPositions.set(browseStateKey(selectedDrive, browsePath), window.scrollY);
   }
@@ -598,6 +600,7 @@ function restoreBrowseFromHistory() {
   const drive = drives.find(candidate => candidate.toLowerCase() === requestedDrive.toLowerCase()) || drives[0];
   if (!drive) return;
   const path = params.get("path") || "";
+  if (browseLoaded && browseStateKey(drive, path) !== browseStateKey(selectedDrive, browsePath)) resetBrowseFilters();
   if (browseLoaded) browseScrollPositions.set(browseStateKey(selectedDrive, browsePath), window.scrollY);
   selectedDrive = drive;
   $("drivePicker").value = drive;
@@ -607,11 +610,142 @@ function restoreBrowseFromHistory() {
 
 function updateDownloadSelection() {
   const count = selectedDownloadItems.size;
+  const visiblePaths = new Set(getVisibleBrowseItems().map(item => item.path));
+  const hiddenCount = [...selectedDownloadItems.keys()].filter(path => !visiblePaths.has(path)).length;
   $("selectionSummary").textContent = count
-    ? count + " item" + (count === 1 ? "" : "s") + " selected"
+    ? count + " item" + (count === 1 ? "" : "s") + " selected" + (hiddenCount ? ` (${hiddenCount} hidden by filters)` : "")
     : "Nothing selected";
   $("downloadSelected").disabled = count === 0;
   $("downloadSelected").textContent = count ? "Save " + count + " item" + (count === 1 ? "" : "s") + " to phone" : "Save to phone";
+}
+
+function getVisibleBrowseItems() {
+  const query = $("browseSearch").value.trim().toLocaleLowerCase();
+  const typeFilter = $("browseTypeFilter").value;
+  const sortOrder = $("browseSort").value;
+  const afterValue = $("browseModifiedAfter").value;
+  const beforeValue = $("browseModifiedBefore").value;
+  const after = afterValue ? new Date(`${afterValue}T00:00:00`).getTime() : null;
+  const before = beforeValue ? new Date(`${beforeValue}T23:59:59.999`).getTime() : null;
+  const minValue = $("browseMinSize").value;
+  const maxValue = $("browseMaxSize").value;
+  const minBytes = minValue === "" ? null : Number(minValue) * 1024 * 1024;
+  const maxBytes = maxValue === "" ? null : Number(maxValue) * 1024 * 1024;
+  const nameCompare = (left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base", numeric: true });
+  const filtered = browseItemsData.filter(item => {
+    if (query && !item.name.toLocaleLowerCase().includes(query)) return false;
+    if (typeFilter !== "all" && item.type !== typeFilter) return false;
+    const modified = Number(item.modified_at || 0);
+    if (after !== null && modified < after) return false;
+    if (before !== null && modified > before) return false;
+    if (minBytes !== null || maxBytes !== null) {
+      if (item.type === "directory" || item.size == null) return false;
+      if (minBytes !== null && item.size < minBytes) return false;
+      if (maxBytes !== null && item.size > maxBytes) return false;
+    }
+    return true;
+  });
+  filtered.sort((left, right) => {
+    if ((left.type === "directory") !== (right.type === "directory")) return left.type === "directory" ? -1 : 1;
+    if (sortOrder === "modified_newest") return (right.modified_at || 0) - (left.modified_at || 0) || nameCompare(left, right);
+    if (sortOrder === "modified_oldest") return (left.modified_at || 0) - (right.modified_at || 0) || nameCompare(left, right);
+    if (sortOrder === "size_largest" && left.type !== "directory") return (right.size || 0) - (left.size || 0) || nameCompare(left, right);
+    return nameCompare(left, right);
+  });
+  return filtered;
+}
+
+function resetBrowseFilters() {
+  $("browseSearch").value = "";
+  $("browseTypeFilter").value = "all";
+  $("browseSort").value = "name";
+  $("browseModifiedAfter").value = "";
+  $("browseModifiedBefore").value = "";
+  $("browseMinSize").value = "";
+  $("browseMaxSize").value = "";
+}
+
+function renderBrowseItems() {
+  const container = $("browseItems");
+  const visibleItems = getVisibleBrowseItems();
+  container.replaceChildren();
+  browseMediaItems = visibleItems
+    .filter(item => item.type === "image" || item.type === "video")
+    .map(item => ({ ...item, drive: selectedDrive }));
+
+  if (!visibleItems.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-folder";
+    empty.textContent = browseItemsData.length ? "No items match these filters." : "This folder is empty.";
+    container.append(empty);
+    updateDownloadSelection();
+    return;
+  }
+
+  for (const item of visibleItems) {
+    const row = document.createElement("div");
+    row.className = "browse-row";
+    row.tabIndex = 0;
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", item.type === "directory" ? "Folder " + item.name : "File " + item.name);
+
+    const entry = document.createElement("div");
+    entry.className = "browse-entry";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "browse-select";
+    checkbox.checked = selectedDownloadItems.has(item.path);
+    checkbox.setAttribute("aria-label", "Select " + item.name);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedDownloadItems.set(item.path, item);
+      else selectedDownloadItems.delete(item.path);
+      updateDownloadSelection();
+    });
+    const name = document.createElement("span");
+    name.className = "browse-name";
+    name.textContent = item.name;
+    const meta = document.createElement("span");
+    meta.className = "browse-meta";
+    meta.textContent = item.type === "directory" ? "Folder" : fmtSize(item.size);
+    entry.append(name, meta);
+
+    if (item.type === "image") {
+      const thumb = document.createElement("img");
+      thumb.className = "browse-thumb"; thumb.loading = "lazy"; thumb.alt = ""; thumb.src = item.thumbnail;
+      row.append(thumb);
+    } else {
+      const kind = document.createElement("span");
+      kind.className = "browse-kind";
+      kind.setAttribute("aria-hidden", "true");
+      kind.textContent = item.type === "directory" ? "▰" : item.type === "video" ? "▶" : "◇";
+      row.append(kind);
+    }
+    const favorite = document.createElement("button");
+    favorite.type = "button";
+    favorite.className = "favorite-button";
+    updateFavoriteButton(favorite, item);
+    favorite.addEventListener("click", event => {
+      event.stopPropagation();
+      setFavorite(item, favorite);
+    });
+    row.append(entry, favorite);
+    if (canRenameFolders && item.type === "directory") row.append(createRenameButton(item, row));
+    if (canDeleteFiles) row.append(createDeleteButton(item, row));
+    row.append(checkbox);
+
+    row.addEventListener("click", event => {
+      if (event.target.closest("button, input, a")) return;
+      openBrowseItem(item);
+    });
+    row.addEventListener("keydown", event => {
+      if ((event.key === "Enter" || event.key === " ") && event.target === row) {
+        event.preventDefault();
+        openBrowseItem(item);
+      }
+    });
+    container.append(row);
+  }
+  updateDownloadSelection();
 }
 
 async function loadBrowse(path = browsePath, options = {}) {
@@ -637,88 +771,16 @@ async function loadBrowse(path = browsePath, options = {}) {
     }
     if (requestId !== browseRequestId) return;
     browsePath = data.path || "";
-    browseMediaItems = (data.items || [])
-      .filter(item => item.type === "image" || item.type === "video")
-      .map(item => ({ ...item, drive: selectedDrive }));
+    browseItemsData = data.items || [];
     const pathLabel = $("browsePath");
     pathLabel.textContent = selectedDrive + (browsePath ? "\\" + browsePath.replaceAll("/", "\\") : "\\");
     pathLabel.title = pathLabel.textContent;
     scrollBrowsePathToEnd();
     $("browseUp").disabled = !browsePath;
     selectedDownloadItems.clear();
-
-    if (!data.items.length) {
-      const empty = document.createElement("p");
-      empty.className = "empty-folder";
-      empty.textContent = "This folder is empty.";
-      $("browseItems").append(empty);
-    }
-
-    for (const item of data.items) {
-      const row = document.createElement("div");
-      row.className = "browse-row";
-      row.tabIndex = 0;
-      row.setAttribute("role", "group");
-      row.setAttribute("aria-label", item.type === "directory" ? "Folder " + item.name : "File " + item.name);
-
-      const entry = document.createElement("div");
-      entry.className = "browse-entry";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.className = "browse-select";
-      checkbox.setAttribute("aria-label", "Select " + item.name);
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) selectedDownloadItems.set(item.path, item);
-        else selectedDownloadItems.delete(item.path);
-        updateDownloadSelection();
-      });
-      const name = document.createElement("span");
-      name.className = "browse-name";
-      name.textContent = item.name;
-      const meta = document.createElement("span");
-      meta.className = "browse-meta";
-      meta.textContent = item.type === "directory" ? "Folder" : fmtSize(item.size);
-      entry.append(name, meta);
-
-      if (item.type === "image") {
-        const thumb = document.createElement("img");
-        thumb.className = "browse-thumb"; thumb.loading = "lazy"; thumb.alt = ""; thumb.src = item.thumbnail;
-        row.append(thumb);
-      } else {
-        const kind = document.createElement("span");
-        kind.className = "browse-kind";
-        kind.setAttribute("aria-hidden", "true");
-        kind.textContent = item.type === "directory" ? "▰" : item.type === "video" ? "▶" : "◇";
-        row.append(kind);
-      }
-      const favorite = document.createElement("button");
-      favorite.type = "button";
-      favorite.className = "favorite-button";
-      updateFavoriteButton(favorite, item);
-      favorite.addEventListener("click", event => {
-        event.stopPropagation();
-        setFavorite(item, favorite);
-      });
-      row.append(entry, favorite);
-      if (canRenameFolders && item.type === "directory") row.append(createRenameButton(item, row));
-      if (canDeleteFiles) row.append(createDeleteButton(item, row));
-      row.append(checkbox);
-
-      row.addEventListener("click", event => {
-        if (event.target.closest("button, input, a")) return;
-        openBrowseItem(item);
-      });
-      row.addEventListener("keydown", event => {
-        if ((event.key === "Enter" || event.key === " ") && event.target === row) {
-          event.preventDefault();
-          openBrowseItem(item);
-        }
-      });
-      $("browseItems").append(row);
-    }
+    renderBrowseItems();
     $("browseStatus").textContent = "";
     browseLoaded = true;
-    updateDownloadSelection();
     const restoredScroll = options.resetScroll ? 0 : (browseScrollPositions.get(browseStateKey(selectedDrive, browsePath)) || 0);
     requestAnimationFrame(() => {
       if (requestId === browseRequestId && browseStateKey(selectedDrive, browsePath) === targetKey) {
@@ -1473,6 +1535,17 @@ document.querySelectorAll("[data-library-layout]").forEach(button => {
 });
 setLibraryLayout(libraryLayout, false);
 window.addEventListener("resize", scrollBrowsePathToEnd);
+document.querySelectorAll("#browseSearch, #browseModifiedAfter, #browseModifiedBefore, #browseMinSize, #browseMaxSize").forEach(input => {
+  input.addEventListener("input", renderBrowseItems);
+});
+document.querySelectorAll("#browseTypeFilter, #browseSort").forEach(select => {
+  select.addEventListener("change", renderBrowseItems);
+});
+$("clearBrowseFilters").addEventListener("click", () => {
+  resetBrowseFilters();
+  renderBrowseItems();
+  $("browseSearch").focus();
+});
 $("drivePicker").addEventListener("change", () => {
   navigateBrowse($("drivePicker").value, "", { clearDriveCache: true, resetScroll: true });
   selectedDownloadItems.clear();

@@ -975,6 +975,7 @@ def browse_files():
                     continue
                 rel = drive_relative_path(root, full_path)
                 resolved = resolve_drive_path(drive, rel)
+                entry_stat = entry.stat(follow_symlinks=False)
                 if entry.is_dir(follow_symlinks=False):
                     try:
                         with os.scandir(resolved):
@@ -982,12 +983,14 @@ def browse_files():
                     except OSError:
                         continue
                     items.append({"name": entry.name, "path": rel, "type": "directory",
+                                  "modified_at": int(entry_stat.st_mtime * 1000),
                                   "favorite": rel.casefold() in favorite_paths})
                 elif entry.is_file(follow_symlinks=False):
                     ext = os.path.splitext(entry.name)[1].lower()
                     kind = "image" if ext in IMAGE_EXTENSIONS else "video" if ext in VIDEO_EXTENSIONS else "file"
                     row = {"name": entry.name, "path": rel, "type": kind,
-                           "size": entry.stat(follow_symlinks=False).st_size,
+                           "size": entry_stat.st_size,
+                           "modified_at": int(entry_stat.st_mtime * 1000),
                            "favorite": rel.casefold() in favorite_paths}
                     if kind == "image":
                         row["thumbnail"] = url_for("thumbnail", drive=drive[:2], path=rel)

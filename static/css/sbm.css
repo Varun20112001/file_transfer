@@ -195,6 +195,16 @@ body.transfer-page .grid-mode .browse-entry{padding-bottom:48px}
 .preview-zoom-controls .preview-action svg{width:21px;height:21px}
 .preview-zoom-reset{font:700 12px var(--mono)}
 @media(max-width:560px){.preview-zoom-controls{top:max(66px,calc(env(safe-area-inset-top) + 58px));left:max(10px,env(safe-area-inset-left));gap:6px}.preview-zoom-controls .preview-action{width:40px;height:40px}}
+body.transfer-page .browse-filter-bar{display:grid;grid-template-columns:minmax(180px,2fr) minmax(120px,1fr) minmax(140px,1fr) auto;align-items:end;gap:9px;padding:12px 19px 9px;border-bottom:1px dashed var(--line)}
+body.transfer-page .browse-filter-bar label,body.transfer-page .browse-advanced-filters label{display:grid;gap:5px;min-width:0;color:var(--ink);font-size:11px;font-weight:800}
+body.transfer-page .browse-filter-bar input,body.transfer-page .browse-filter-bar select,body.transfer-page .browse-advanced-filters input{width:100%;min-width:0;padding:8px;border:2px solid var(--ink);border-radius:7px;background:#fffdf6;color:var(--ink);font:12px system-ui,-apple-system,"Segoe UI",sans-serif}
+body.transfer-page .browse-filter-bar input:focus,body.transfer-page .browse-filter-bar select:focus,body.transfer-page .browse-advanced-filters input:focus{border-color:#31526C}
+body.transfer-page .browse-filter-bar .browse-search{font-size:11px}
+body.transfer-page .browse-more-filters{padding:8px 19px;border-bottom:1px solid var(--line);color:var(--ink);font-size:12px}
+body.transfer-page .browse-more-filters summary{font-weight:800;cursor:pointer}
+body.transfer-page .browse-advanced-filters{display:grid;grid-template-columns:repeat(4,minmax(110px,1fr));gap:9px;padding:10px 0 2px}
+@media(max-width:700px){body.transfer-page .browse-filter-bar{grid-template-columns:minmax(0,1fr) minmax(120px,1fr);padding-left:13px;padding-right:13px}body.transfer-page .browse-filter-bar .browse-search{grid-column:1/-1}body.transfer-page .browse-filter-bar #clearBrowseFilters{justify-self:start}body.transfer-page .browse-more-filters{padding-left:13px;padding-right:13px}body.transfer-page .browse-advanced-filters{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){body.transfer-page .browse-filter-bar{gap:7px;padding-top:10px}body.transfer-page .browse-filter-bar input,body.transfer-page .browse-filter-bar select,body.transfer-page .browse-advanced-filters input{font-size:12px}body.transfer-page .browse-advanced-filters{gap:7px}}
 body.transfer-page .grid-mode .browse-row:hover{background:#E8F8F7;box-shadow:3px 3px 0 var(--orange);transform:translateY(-1px)}
 body.transfer-page .grid-mode .empty-folder{grid-column:1/-1}
 body.transfer-page .grid-mode .unavailable .browse-name{text-decoration:line-through}

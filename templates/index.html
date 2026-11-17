@@ -110,6 +110,25 @@
         <button class="ghost small" id="browseUp" type="button">Up</button>
         <span id="browsePath">/</span>
       </div>
+      <div class="browse-filter-bar" role="search" aria-label="Search and filter this folder">
+        <label class="browse-search">Search this folder<input id="browseSearch" type="search" placeholder="Filter by name…" autocomplete="off"></label>
+        <label>Type<select id="browseTypeFilter" aria-label="Filter by file type">
+          <option value="all">All items</option><option value="directory">Folders</option><option value="image">Photos</option><option value="video">Videos</option><option value="file">Other files</option>
+        </select></label>
+        <label>Sort<select id="browseSort" aria-label="Sort folder items">
+          <option value="name">Name, A to Z</option><option value="modified_newest">Newest first</option><option value="modified_oldest">Oldest first</option><option value="size_largest">Largest files first</option>
+        </select></label>
+        <button id="clearBrowseFilters" class="ghost small" type="button">Clear</button>
+      </div>
+      <details class="browse-more-filters">
+        <summary>Filter by modified date or size</summary>
+        <div class="browse-advanced-filters">
+          <label>Modified after<input id="browseModifiedAfter" type="date"></label>
+          <label>Modified before<input id="browseModifiedBefore" type="date"></label>
+          <label>Minimum size (MB)<input id="browseMinSize" type="number" min="0" step="0.1" inputmode="decimal"></label>
+          <label>Maximum size (MB)<input id="browseMaxSize" type="number" min="0" step="0.1" inputmode="decimal"></label>
+        </div>
+      </details>
       <div class="browser-actions">
         <span id="selectionSummary">Nothing selected</span>
         <button class="primary" id="downloadSelected" type="button" disabled>Save to phone</button>

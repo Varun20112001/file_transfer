@@ -103,7 +103,10 @@ class DriveBrowserTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
         self.assertEqual([item["name"] for item in data["items"]], ["Albums", "A clip.mp4"])
+        self.assertIsInstance(data["items"][0]["modified_at"], int)
         self.assertEqual(data["items"][1]["type"], "video")
+        self.assertIsInstance(data["items"][1]["modified_at"], int)
+        self.assertEqual(data["items"][1]["size"], 5)
         image = self.client.get("/api/browse", query_string={"drive": self.drive[:2], "path": "Albums"}).get_json()["items"][0]
         self.assertEqual(image["type"], "image")
         self.assertIn("thumbnail", image)
