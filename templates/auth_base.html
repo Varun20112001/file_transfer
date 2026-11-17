@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light"><meta name="csrf-token" content="{{ csrf_token() }}">
 <title>{{ title }} · SBM Arcade</title><link rel="stylesheet" href="{{ url_for('static', filename='css/sbm.css') }}"><link rel="icon" type="image/png" href="{{ url_for('static', filename='images/sbm-logo.png') }}">
 </head>
 <body class="arcade-page"><main class="auth-page">

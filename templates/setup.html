@@ -1,9 +1,10 @@
 {% extends "auth_base.html" %}{% set title = "Create the first admin" %}
-{% block body %}<p class="hint">Enter the one-time setup token printed in the SBM laptop window.</p>
+{% block body %}<p class="hint">Enter the one-time setup token printed in the SBM laptop window. This account will manage SBM and choose where incoming files are saved.</p>
 <form class="card auth-form" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Setup token<input name="token" required autocomplete="off"></label>
   <label>Admin username<input name="username" required minlength="3" maxlength="80" autocomplete="username"></label>
   <label>Password<input type="password" name="password" required minlength="12" autocomplete="new-password"></label>
+  <label>Upload destination folder<input name="save_dir" value="{{ save_dir or '' }}" required autocomplete="off"><span class="hint">Use a folder path on an accessible fixed drive. If it does not exist yet, SBM will create it.</span></label>
   <button class="primary" type="submit">Create admin account</button>
 </form>{% endblock %}

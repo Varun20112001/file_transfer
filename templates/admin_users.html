@@ -1,6 +1,6 @@
 {% extends "auth_base.html" %}{% set title = "Account administration" %}
 {% block body %}
-<nav class="admin-nav"><a href="{{ url_for('index') }}">Transfers</a><a href="{{ url_for('admin_audit') }}">Audit history</a></nav>
+<nav class="admin-nav"><a href="{{ url_for('index') }}">Transfers</a><a href="{{ url_for('admin_settings') }}">Settings</a><a href="{{ url_for('admin_audit') }}">Audit history</a></nav>
 <form class="card auth-form" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h2>Create account</h2>

@@ -1,0 +1,22 @@
+{% extends "auth_base.html" %}{% set title = "SBM settings" %}
+{% block body %}
+<nav class="admin-nav"><a href="{{ url_for('index') }}">Transfers</a><a href="{{ url_for('admin_users') }}">Accounts</a><a href="{{ url_for('admin_audit') }}">Audit history</a></nav>
+<section class="card auth-form">
+  <h2>Upload destination</h2>
+  <p class="hint">New uploads are saved here. Changing this setting does not move existing files or redirect uploads already in progress.</p>
+  <form method="post" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Destination folder<input id="saveDirInput" name="save_dir" value="{{ save_dir }}" required autocomplete="off"></label>
+    <div class="settings-actions"><button class="primary" type="submit">Save destination</button><button id="openFolderPicker" class="ghost" type="button">Browse folders</button></div>
+  </form>
+</section>
+<section id="folderPicker" class="card auth-form" hidden aria-label="Choose upload destination">
+  <h2>Choose a folder</h2>
+  <div class="settings-picker-nav"><label>Drive<select id="pickerDrive">{% for drive in drives %}<option value="{{ drive }}">{{ drive }}</option>{% endfor %}</select></label><button id="pickerUp" class="ghost small" type="button">Up</button><code id="pickerPath">\</code></div>
+  <div id="pickerStatus" class="hint" role="status"></div>
+  <div id="pickerFolders" class="picker-folders" role="list"></div>
+  <form id="createFolderForm" class="settings-actions"><label>New folder<input id="newFolderName" maxlength="255" autocomplete="off" placeholder="Folder name"></label><button class="ghost" type="submit">Create folder</button></form>
+  <div class="settings-actions"><button id="chooseFolder" class="primary" type="button">Use this folder</button><button id="closeFolderPicker" class="ghost" type="button">Close</button></div>
+</section>
+<script src="{{ url_for('static', filename='js/admin_settings.js') }}" defer></script>
+{% endblock %}
