@@ -106,6 +106,71 @@ complete_locks = tuple(threading.Lock() for _ in range(64))
 destination_lock = threading.Lock()  # protects unique-name selection and final replace
 done_lock = threading.Lock()       # protects done.json
 
+# The phone remote-mouse feature injects only mouse input into this Windows
+# process. A short lease and periodic cleanup release held buttons if the phone
+# disconnects unexpectedly.
+REMOTE_CONTROL_TIMEOUT_SECONDS = 12
+remote_control_lock = threading.Lock()
+active_remote_control = None
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_WHEEL = 0x0800
+WHEEL_DELTA = 120
+
+
+def _release_remote_buttons(control):
+    if os.name != "nt" or not control:
+        return
+    user32 = ctypes.windll.user32
+    for button in tuple(control.get("buttons", ())):
+        user32.mouse_event(MOUSEEVENTF_LEFTUP if button == "left" else MOUSEEVENTF_RIGHTUP,
+                           0, 0, 0, 0)
+    control.get("buttons", set()).clear()
+
+
+def _expire_remote_control(now=None):
+    global active_remote_control
+    now = time.monotonic() if now is None else now
+    with remote_control_lock:
+        if active_remote_control and now - active_remote_control["last_seen"] > REMOTE_CONTROL_TIMEOUT_SECONDS:
+            _release_remote_buttons(active_remote_control)
+            active_remote_control = None
+
+
+def _stop_remote_control_for_user(user_id):
+    global active_remote_control
+    with remote_control_lock:
+        if active_remote_control and active_remote_control["user_id"] == user_id:
+            _release_remote_buttons(active_remote_control)
+            active_remote_control = None
+
+
+class RemoteControlCleanupWorker:
+    def __init__(self):
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="sbm-remote-control-cleaner", daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop_event.wait(2):
+            _expire_remote_control()
+
+    def shutdown(self):
+        self.stop_event.set()
+        self.thread.join(timeout=2)
+        global active_remote_control
+        with remote_control_lock:
+            _release_remote_buttons(active_remote_control)
+            active_remote_control = None
+
+
+def start_remote_control_cleanup_worker():
+    worker = RemoteControlCleanupWorker()
+    atexit.register(worker.shutdown)
+    return worker
+
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -404,6 +469,145 @@ def index():
     from flask_wtf.csrf import generate_csrf
     return render_template("index.html", csrf_token_value=generate_csrf(),
                            can_delete=current_user.is_authenticated and current_user.role == "admin")
+
+
+@app.route("/remote-mouse")
+@login_required
+def remote_mouse_page():
+    if os.name != "nt":
+        abort(501, description="Remote mouse control is currently available in the Windows app.")
+    from flask_wtf.csrf import generate_csrf
+    return render_template("remote_mouse.html", csrf_token_value=generate_csrf())
+
+
+def _remote_json():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        abort(400, description="A JSON request body is required.")
+    return payload
+
+
+def _remote_api_login_required(view):
+    from functools import wraps
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not current_user.is_authenticated:
+            return jsonify(error="Sign in to use remote mouse control."), 401
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def _active_remote_lease(payload):
+    _expire_remote_control()
+    lease_id = payload.get("control_id")
+    with remote_control_lock:
+        control = active_remote_control
+        if (not control or control["user_id"] != current_user.id
+                or not isinstance(lease_id, str) or not secrets.compare_digest(control["id"], lease_id)):
+            abort(409, description="Remote mouse session expired or is no longer active.")
+        control["last_seen"] = time.monotonic()
+        return control
+
+
+@app.route("/api/remote-mouse/start", methods=["POST"])
+@_remote_api_login_required
+def start_remote_mouse():
+    if os.name != "nt":
+        return jsonify(error="Remote mouse control is currently available in the Windows app."), 501
+    _expire_remote_control()
+    global active_remote_control
+    with remote_control_lock:
+        if active_remote_control:
+            return jsonify(error="Another phone is currently controlling this laptop."), 409
+        control_id = secrets.token_urlsafe(32)
+        active_remote_control = {"id": control_id, "user_id": current_user.id,
+                                 "last_seen": time.monotonic(), "buttons": set(), "input_times": []}
+    return jsonify(control_id=control_id, timeout_seconds=REMOTE_CONTROL_TIMEOUT_SECONDS)
+
+
+@app.route("/api/remote-mouse/input", methods=["POST"])
+@_remote_api_login_required
+def remote_mouse_input():
+    if os.name != "nt":
+        return jsonify(error="Remote mouse control is currently available in the Windows app."), 501
+    payload = _remote_json()
+    control = _active_remote_lease(payload)
+    action = payload.get("action")
+    user32 = ctypes.windll.user32
+    with remote_control_lock:
+        if active_remote_control is not control:
+            abort(409, description="Remote mouse session is no longer active.")
+        now = time.monotonic()
+        control["input_times"] = [stamp for stamp in control["input_times"] if now - stamp < 1]
+        if len(control["input_times"]) >= 50:
+            abort(429, description="Mouse input is arriving too quickly.")
+        control["input_times"].append(now)
+        if action == "move":
+            dx, dy = payload.get("dx"), payload.get("dy")
+            if (isinstance(dx, bool) or isinstance(dy, bool)
+                    or not isinstance(dx, (int, float)) or not isinstance(dy, (int, float))
+                    or not (-250 <= dx <= 250) or not (-250 <= dy <= 250)):
+                abort(400, description="Mouse movement is outside the allowed range.")
+            from ctypes import wintypes
+            point = wintypes.POINT()
+            if not user32.GetCursorPos(ctypes.byref(point)):
+                abort(500, description="Could not read the laptop cursor position.")
+            min_x, min_y = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+            width, height = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
+            x = max(min_x, min(min_x + width - 1, point.x + round(dx * 1.7)))
+            y = max(min_y, min(min_y + height - 1, point.y + round(dy * 1.7)))
+            user32.SetCursorPos(x, y)
+        elif action == "click":
+            button = payload.get("button")
+            if button not in ("left", "right"):
+                abort(400, description="Unknown mouse button.")
+            down, up = ((MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) if button == "left"
+                        else (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP))
+            user32.mouse_event(down, 0, 0, 0, 0)
+            user32.mouse_event(up, 0, 0, 0, 0)
+        elif action == "button":
+            button, pressed = payload.get("button"), payload.get("pressed")
+            if button not in ("left", "right") or not isinstance(pressed, bool):
+                abort(400, description="Invalid button state.")
+            down, up = ((MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) if button == "left"
+                        else (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP))
+            if pressed and button not in control["buttons"]:
+                user32.mouse_event(down, 0, 0, 0, 0)
+                control["buttons"].add(button)
+            elif not pressed and button in control["buttons"]:
+                user32.mouse_event(up, 0, 0, 0, 0)
+                control["buttons"].discard(button)
+        elif action == "scroll":
+            amount = payload.get("amount")
+            if isinstance(amount, bool) or not isinstance(amount, int) or not -8 <= amount <= 8:
+                abort(400, description="Scroll amount is outside the allowed range.")
+            user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, -amount * WHEEL_DELTA, 0)
+        else:
+            abort(400, description="Unknown remote mouse action.")
+    return jsonify(ok=True)
+
+
+@app.route("/api/remote-mouse/heartbeat", methods=["POST"])
+@_remote_api_login_required
+def remote_mouse_heartbeat():
+    _active_remote_lease(_remote_json())
+    return jsonify(ok=True)
+
+
+@app.route("/api/remote-mouse/stop", methods=["POST"])
+@_remote_api_login_required
+def stop_remote_mouse():
+    payload = _remote_json()
+    _expire_remote_control()
+    global active_remote_control
+    with remote_control_lock:
+        control = active_remote_control
+        lease_id = payload.get("control_id")
+        if (control and control["user_id"] == current_user.id and isinstance(lease_id, str)
+                and secrets.compare_digest(control["id"], lease_id)):
+            _release_remote_buttons(control)
+            active_remote_control = None
+    return jsonify(ok=True)
 
 
 def connection_ipv4_addresses():
@@ -807,6 +1011,7 @@ def login():
 @app.route("/logout", methods=["POST"])
 @login_required
 def logout():
+    _stop_remote_control_for_user(current_user.id)
     logout_user()
     return redirect(url_for("index"))
 
@@ -1599,6 +1804,7 @@ if __name__ == "__main__":
         ensure_setup_token()
     start_audit_flush_worker(app, interval_seconds=300)
     start_thumbnail_cleanup_worker()
+    start_remote_control_cleanup_worker()
     addresses = sorted({item[4][0] for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
                         if not item[4][0].startswith(("127.", "169.254."))})
     if addresses:
