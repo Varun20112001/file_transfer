@@ -15,6 +15,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import or_
 from database import db, migrate, User, AuditEvent, Favorite, AppSetting, audit_buffer, start_audit_flush_worker
+from windows_clipboard import set_text as set_windows_clipboard_text
 
 register_heif_opener()
 
@@ -118,6 +119,9 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
 WHEEL_DELTA = 120
+MAX_CLIPBOARD_TEXT_BYTES = 256 * 1024
+clipboard_rate_lock = threading.Lock()
+clipboard_send_events = {}
 
 
 def _release_remote_buttons(control):
@@ -469,6 +473,67 @@ def index():
     from flask_wtf.csrf import generate_csrf
     return render_template("index.html", csrf_token_value=generate_csrf(),
                            can_delete=current_user.is_authenticated and current_user.role == "admin")
+
+
+@app.route("/clipboard")
+def clipboard_sender_page():
+    return render_template("clipboard_sender.html", addresses=connection_ipv4_addresses(),
+                           port=int(os.getenv("SBM_PORT", "8000")))
+
+
+def _clipboard_peer_is_local():
+    try:
+        address = ipaddress.ip_address(request.remote_addr or "")
+        if getattr(address, "ipv4_mapped", None):
+            address = address.ipv4_mapped
+        return address.is_private or address.is_loopback or address.is_link_local
+    except ValueError:
+        return False
+
+
+def _allow_clipboard_send(peer):
+    now = time.monotonic()
+    with clipboard_rate_lock:
+        for old_peer in [key for key, events in clipboard_send_events.items()
+                         if not events or now - events[-1] > 600]:
+            clipboard_send_events.pop(old_peer, None)
+        events = clipboard_send_events.setdefault(peer, [])
+        events[:] = [stamp for stamp in events if now - stamp < 60]
+        if len(events) >= 30 or (events and now - events[-1] < 0.25):
+            return False
+        events.append(now)
+        return True
+
+
+@app.route("/api/clipboard", methods=["POST"])
+@csrf.exempt
+def receive_clipboard_text():
+    """Public trusted-LAN endpoint for an iPhone Shortcut to set laptop text."""
+    if not _clipboard_peer_is_local():
+        return jsonify(error="Clipboard sending is available only from a local network."), 403
+    if not request.is_json:
+        return jsonify(error="Send JSON with a text field."), 415
+    if request.content_length is None or request.content_length > MAX_CLIPBOARD_TEXT_BYTES + 4096:
+        return jsonify(error="Clipboard text is too large or the request size is missing."), 413
+    payload = request.get_json(silent=True)
+    text_value = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(text_value, str):
+        return jsonify(error="The JSON text field must be a string."), 400
+    if not text_value or "\x00" in text_value:
+        return jsonify(error="Text must be non-empty and cannot contain a null character."), 400
+    if len(text_value.encode("utf-16-le")) > MAX_CLIPBOARD_TEXT_BYTES:
+        return jsonify(error="Clipboard text exceeds the 256 KB limit."), 413
+    peer = request.remote_addr or "unknown"
+    if not _allow_clipboard_send(peer):
+        return jsonify(error="Too many clipboard sends. Wait briefly and try again."), 429
+    if os.name != "nt":
+        return jsonify(error="The laptop clipboard bridge is available in the Windows app."), 501
+    try:
+        set_windows_clipboard_text(text_value)
+    except OSError:
+        app.logger.warning("Could not set Windows clipboard text from local peer %s", peer, exc_info=True)
+        return jsonify(error="Windows could not update the clipboard. Try again in a moment."), 503
+    return jsonify(ok=True, message="Text copied to the laptop clipboard.")
 
 
 @app.route("/remote-mouse")
