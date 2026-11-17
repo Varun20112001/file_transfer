@@ -33,8 +33,15 @@ class AuditEvent(db.Model):
     action = db.Column(db.String(16), nullable=False, index=True)
     drive = db.Column(db.String(3), nullable=False)
     path = db.Column(db.Text, nullable=False)
+    new_path = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
     user = db.relationship(User, lazy="joined")
+
+
+class AppSetting(db.Model):
+    """Persistent application settings shared by the web and tray processes."""
+    key = db.Column(db.String(80), primary_key=True)
+    value = db.Column(db.Text, nullable=False)
 
 
 class Favorite(db.Model):
