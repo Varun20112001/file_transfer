@@ -71,24 +71,33 @@ first-admin setup (initially SBM_SAVE_DIR or D:\Documents\transfer).
     New-Item -ItemType Directory -Path $packageBundle | Out-Null
     Copy-Item -Path (Join-Path $stageBundle '*') -Destination $packageBundle -Recurse -Force
 
-    # Refresh the runnable folder while leaving its live data directory untouched.
-    $resolvedLiveBundle = [System.IO.Path]::GetFullPath($liveBundle)
-    $expectedLiveBundle = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'dist\SBM'))
-    if ($resolvedLiveBundle -ne $expectedLiveBundle) { throw "Unexpected portable app path: $resolvedLiveBundle" }
-    if (-not (Test-Path -LiteralPath $liveBundle)) { New-Item -ItemType Directory -Path $liveBundle | Out-Null }
-    $oldInternal = Join-Path $liveBundle '_internal'
-    if (Test-Path -LiteralPath $oldInternal) {
-        $expectedInternal = [System.IO.Path]::GetFullPath((Join-Path $liveBundle '_internal'))
-        if ([System.IO.Path]::GetFullPath($oldInternal) -ne $expectedInternal) { throw "Unexpected app directory: $oldInternal" }
-        Remove-Item -LiteralPath $oldInternal -Recurse -Force
-    }
-    $oldExe = Join-Path $liveBundle 'SBM.exe'
-    if (Test-Path -LiteralPath $oldExe) { Remove-Item -LiteralPath $oldExe -Force }
-    Copy-Item -Path (Join-Path $stageBundle '*') -Destination $liveBundle -Recurse -Force
-
     $portableZip = Join-Path $projectRoot 'dist\SBM-Portable.zip'
     if (Test-Path -LiteralPath $portableZip) { Remove-Item -LiteralPath $portableZip -Force }
     Compress-Archive -Path $packageBundle -DestinationPath $portableZip -CompressionLevel Optimal
+
+    # Never remove or overwrite files from a running portable app. The ZIP is
+    # already complete, so users can close SBM and rerun the build to update it.
+    $expectedExe = [System.IO.Path]::GetFullPath((Join-Path $liveBundle 'SBM.exe'))
+    $runningSbm = Get-Process -Name 'SBM' -ErrorAction SilentlyContinue | Where-Object {
+        try { [System.IO.Path]::GetFullPath($_.Path) -eq $expectedExe } catch { $false }
+    }
+    if ($runningSbm) {
+        Write-Warning 'SBM is running. The portable ZIP is ready; close SBM and rerun this build to refresh the existing app folder.'
+    } else {
+        $resolvedLiveBundle = [System.IO.Path]::GetFullPath($liveBundle)
+        $expectedLiveBundle = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'dist\SBM'))
+        if ($resolvedLiveBundle -ne $expectedLiveBundle) { throw "Unexpected portable app path: $resolvedLiveBundle" }
+        if (-not (Test-Path -LiteralPath $liveBundle)) { New-Item -ItemType Directory -Path $liveBundle | Out-Null }
+        $oldInternal = Join-Path $liveBundle '_internal'
+        if (Test-Path -LiteralPath $oldInternal) {
+            $expectedInternal = [System.IO.Path]::GetFullPath((Join-Path $liveBundle '_internal'))
+            if ([System.IO.Path]::GetFullPath($oldInternal) -ne $expectedInternal) { throw "Unexpected app directory: $oldInternal" }
+            Remove-Item -LiteralPath $oldInternal -Recurse -Force
+        }
+        $oldExe = Join-Path $liveBundle 'SBM.exe'
+        if (Test-Path -LiteralPath $oldExe) { Remove-Item -LiteralPath $oldExe -Force }
+        Copy-Item -Path (Join-Path $stageBundle '*') -Destination $liveBundle -Recurse -Force
+    }
     Write-Host "Portable package created: $portableZip"
 } finally {
     Pop-Location

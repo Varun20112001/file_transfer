@@ -833,6 +833,18 @@ def validate_folder_name(name):
     return name
 
 
+def validate_rename_name(name):
+    if not isinstance(name, str):
+        raise ValueError("Enter a file or folder name.")
+    name = name.strip()
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+    if (not name or len(name) > 255 or name in (".", "..") or name.endswith((".", " "))
+            or any(ord(char) < 32 or char in '<>:/\\|?*"' for char in name)
+            or name.split(".", 1)[0].upper() in reserved):
+        raise ValueError("Use a valid file or folder name without reserved characters.")
+    return name
+
+
 def _done_record(record):
     """Read both legacy string records and destination-aware records."""
     if isinstance(record, dict):
@@ -1361,50 +1373,58 @@ def delete_file():
                    deleted_by=current_user.username, audit_recorded=audit_recorded)
 
 
+@app.route("/api/rename", methods=["POST"])
 @app.route("/api/rename-folder", methods=["POST"])
 @login_required
 def rename_folder():
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Send a JSON object with drive, path, and new_name."), 400
     drive, relative_path = body.get("drive", ""), body.get("path", "")
     try:
-        new_name = validate_folder_name(body.get("new_name", ""))
+        new_name = validate_rename_name(body.get("new_name", ""))
     except ValueError as error:
         return jsonify(error=str(error)), 400
-    folder = resolve_drive_path(drive, relative_path)
-    if not os.path.isdir(folder):
-        return jsonify(error="Only folders can be renamed."), 400
+    source = resolve_drive_path(drive, relative_path)
+    is_directory = os.path.isdir(source)
+    is_file = os.path.isfile(source)
+    if not is_directory and not is_file:
+        return jsonify(error="Only files and folders can be renamed."), 400
     root = next(item for item in list_fixed_drives() if item[:2].casefold() == drive.casefold())
-    if os.path.normcase(os.path.realpath(folder)) == os.path.normcase(os.path.realpath(root)):
+    if os.path.normcase(os.path.realpath(source)) == os.path.normcase(os.path.realpath(root)):
         return jsonify(error="A drive root cannot be renamed."), 400
-    configured_destination = os.path.realpath(get_save_dir())
-    if _path_contains(folder, configured_destination):
-        return jsonify(error="The configured upload folder and its parent folders cannot be renamed.") , 409
-    parent = os.path.dirname(folder)
+    if is_directory:
+        configured_destination = os.path.realpath(get_save_dir())
+        if _path_contains(source, configured_destination):
+            return jsonify(error="The configured upload folder and its parent folders cannot be renamed."), 409
+    parent = os.path.dirname(source)
     target = os.path.join(parent, new_name)
-    if os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(target)):
-        return jsonify(error="That is already the folder's name."), 400
+    kind = "folder" if is_directory else "file"
+    if os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(target)):
+        return jsonify(error=f"That is already the {kind}'s name."), 400
     if os.path.lexists(target):
         return jsonify(error="A file or folder with that name already exists."), 409
     normalized_drive = drive[:2].upper()
-    old_path = drive_relative_path(root, folder).replace("\\", "/")
+    old_path = drive_relative_path(root, source).replace("\\", "/")
     new_path = drive_relative_path(root, target).replace("\\", "/")
     event = AuditEvent(user_id=current_user.id, action="rename_attempt", drive=normalized_drive,
                        path=old_path, new_path=new_path, created_at=datetime.now(timezone.utc))
     db.session.add(event)
     db.session.commit()
     try:
-        os.rename(folder, target)
+        os.rename(source, target)
     except OSError as error:
         event.action = "rename_failed"
         db.session.commit()
-        return jsonify(error=f"Could not rename folder: {error}"), 409
+        return jsonify(error=f"Could not rename {kind}: {error}"), 409
 
     try:
         old_prefix = old_path.casefold().rstrip("/")
         for favorite in Favorite.query.filter_by(drive=normalized_drive).all():
             saved_path = favorite.path.replace("\\", "/")
             folded = saved_path.casefold()
-            if folded == old_prefix or folded.startswith(old_prefix + "/"):
+            matches = (folded == old_prefix or folded.startswith(old_prefix + "/")) if is_directory else folded == old_prefix
+            if matches:
                 updated_path = new_path + saved_path[len(old_path):]
                 duplicate = Favorite.query.filter_by(user_id=favorite.user_id, drive=normalized_drive,
                                                      path=updated_path).first()
@@ -1418,17 +1438,18 @@ def rename_folder():
         db.session.rollback()
         audit_recorded = False
         try:
-            os.rename(target, folder)
+            os.rename(target, source)
             event.action = "rename_failed"
             db.session.commit()
         except Exception:
             db.session.rollback()
-            app.logger.exception("Folder rename completed but its database update could not be finalized")
+            app.logger.exception("Path rename completed but its database update could not be finalized")
         return jsonify(ok=True, renamed=True, drive=normalized_drive, old_path=old_path,
                        new_path=new_path, audit_recorded=audit_recorded,
-                       warning="Folder was renamed, but favorite or audit updates need attention."), 200
+                       renamed_type=kind,
+                       warning="Path was renamed, but favorite or audit updates need attention."), 200
     return jsonify(ok=True, renamed=True, drive=normalized_drive, old_path=old_path,
-                   new_path=new_path, audit_recorded=True)
+                   new_path=new_path, renamed_type=kind, audit_recorded=True)
 
 
 @app.route("/api/favorites")

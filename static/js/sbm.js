@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const canDeleteFiles = document.querySelector("main")?.dataset.canDelete === "true";
-const canRenameFolders = document.querySelector("main")?.dataset.canRename === "true";
+const canRenameItems = document.querySelector("main")?.dataset.canRename === "true";
 const jobs = [];
 let running = false, cancelled = false;
 const activeXhrs = new Set();
@@ -729,7 +729,7 @@ function renderBrowseItems() {
       setFavorite(item, favorite);
     });
     row.append(entry, favorite);
-    if (canRenameFolders && item.type === "directory") row.append(createRenameButton(item, row));
+    if (canRenameItems) row.append(createRenameButton(item, row));
     if (canDeleteFiles) row.append(createDeleteButton(item, row));
     row.append(checkbox);
 
@@ -841,7 +841,7 @@ function renderFavoriteItems(items) {
       await setFavorite(item, favorite);
     });
     row.append(favorite);
-    if (canRenameFolders && item.available && item.type === "directory") row.append(createRenameButton(item, row));
+    if (canRenameItems && item.available) row.append(createRenameButton(item, row));
     if (canDeleteFiles && item.available) row.append(createDeleteButton(item, row));
     row.addEventListener("click", event => {
       if (event.target.closest("button, input, a") || !item.available) return;
@@ -872,44 +872,54 @@ function createDeleteButton(item, row) {
 }
 
 function createRenameButton(item, row) {
+  const kind = item.type === "directory" ? "folder" : "file";
   const button = document.createElement("button");
   button.type = "button";
   button.className = "rename-button";
   button.textContent = "✎";
-  button.title = "Rename folder";
-  button.setAttribute("aria-label", "Rename folder " + item.name);
+  button.title = `Rename ${kind}`;
+  button.setAttribute("aria-label", `Rename ${kind} ${item.name}`);
   button.addEventListener("click", event => {
     event.stopPropagation();
-    renameFolder(item, row, button);
+    renamePath(item, row, button);
   });
   return button;
 }
 
-async function renameFolder(item, row, button) {
+async function renamePath(item, row, button) {
   const drive = item.drive || selectedDrive;
+  const kind = item.type === "directory" ? "folder" : "file";
   const currentName = item.name;
-  const newName = window.prompt(`Rename folder:\n${drive}\\${item.path.replaceAll("/", "\\")}`, currentName);
+  const newName = window.prompt(`Rename ${kind}:\n${drive}\\${item.path.replaceAll("/", "\\")}`, currentName);
   if (newName === null || !newName.trim() || newName.trim() === currentName) return;
   button.disabled = true;
   const currentView = libraryView;
   try {
-    const response = await fetch("/api/rename-folder", {
+    const response = await fetch("/api/rename", {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ drive, path: item.path, new_name: newName.trim() }),
     });
     if (response.status === 401) return loginRedirect();
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Could not rename this folder.");
+    if (!response.ok) throw new Error(result.error || `Could not rename this ${kind}.`);
     invalidateBrowseCacheForPath(drive, item.path);
     if (result.new_path) invalidateBrowseCacheForPath(drive, result.new_path);
+    if (item.type !== "directory") {
+      const wasSelected = selectedDownloadItems.has(item.path);
+      selectedDownloadItems.delete(item.path);
+      if (wasSelected && result.new_path) {
+        selectedDownloadItems.set(result.new_path, { ...item, name: newName.trim(), path: result.new_path });
+      }
+      updateDownloadSelection();
+    }
     if (currentView === "favorites") await loadFavorites();
     else if (drive === selectedDrive) await loadBrowse(browsePath, { force: true });
     const status = currentView === "favorites" ? $("favoritesStatus") : $("browseStatus");
-    status.textContent = result.warning || `Renamed ${currentName} to ${newName.trim()}.`;
+    status.textContent = result.warning || `Renamed ${kind} ${currentName} to ${newName.trim()}.`;
   } catch (error) {
     const status = currentView === "favorites" ? $("favoritesStatus") : $("browseStatus");
-    status.textContent = error.message || "Could not rename this folder.";
+    status.textContent = error.message || `Could not rename this ${kind}.`;
     if (button.isConnected) button.disabled = false;
   }
 }
