@@ -1362,6 +1362,8 @@ async function openPreview(item, mediaItems = []) {
     previewMediaIndex = 0;
   }
   const modal = $("previewModal");
+  const deleteButton = $("previewDelete");
+  if (deleteButton) deleteButton.disabled = false;
   previewReturnFocus = document.activeElement;
   lockPreviewBackground();
   modal.hidden = false;
@@ -1398,7 +1400,10 @@ function setActivePreviewItem(item) {
   $("previewName").textContent = previewMediaItems.length > 1
     ? `${item.name} · ${previewMediaIndex + 1} of ${previewMediaItems.length}` : item.name;
   $("savePreview").onclick = () => saveOne(item);
-  if ($("previewDelete")) $("previewDelete").setAttribute("aria-label", "Delete " + item.name);
+  if ($("previewDelete")) {
+    $("previewDelete").setAttribute("aria-label", "Delete " + item.name);
+    $("previewDelete").title = item.type === "directory" ? "Delete folder" : "Delete file";
+  }
 }
 
 async function loadPreviewItem(item) {
