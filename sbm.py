@@ -1,5 +1,5 @@
 # receive_chunked.py  (pip install flask)
-import atexit, hashlib, hmac, mimetypes, os, re, json, shutil, socket, uuid, threading, zipfile, time, secrets, ctypes
+import atexit, hashlib, hmac, mimetypes, os, re, json, shutil, socket, uuid, threading, zipfile, time, secrets, ctypes, warnings
 import ipaddress
 from datetime import datetime, timezone
 from io import BytesIO
@@ -15,6 +15,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import or_
 from database import db, migrate, User, AuditEvent, Favorite, AppSetting, audit_buffer, start_audit_flush_worker
+from windows_clipboard import set_image_dib as set_windows_clipboard_image
 from windows_clipboard import set_text as set_windows_clipboard_text
 
 register_heif_opener()
@@ -120,8 +121,26 @@ MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
 WHEEL_DELTA = 120
 MAX_CLIPBOARD_TEXT_BYTES = 256 * 1024
+MAX_CLIPBOARD_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_CLIPBOARD_IMAGE_PIXELS = 50_000_000
 clipboard_rate_lock = threading.Lock()
 clipboard_send_events = {}
+
+
+def get_clipboard_api_key():
+    """Return the persistent bearer key used by both clipboard endpoints."""
+    configured = os.getenv("SBM_CLIPBOARD_API_KEY")
+    if configured:
+        return configured.strip()
+    key_path = os.path.join(app.instance_path, "clipboard-api.key")
+    try:
+        with open(key_path, "r", encoding="ascii") as key_file:
+            return key_file.read().strip()
+    except FileNotFoundError:
+        key = secrets.token_urlsafe(32)
+        with open(key_path, "x", encoding="ascii") as key_file:
+            key_file.write(key)
+        return key
 
 
 def _release_remote_buttons(control):
@@ -478,7 +497,8 @@ def index():
 @app.route("/clipboard")
 def clipboard_sender_page():
     return render_template("clipboard_sender.html", addresses=connection_ipv4_addresses(),
-                           port=int(os.getenv("SBM_PORT", "8000")))
+                           port=int(os.getenv("SBM_PORT", "8000")),
+                           clipboard_api_key=get_clipboard_api_key())
 
 
 def _clipboard_peer_is_local():
@@ -508,9 +528,30 @@ def _allow_clipboard_send(peer):
 @app.route("/api/clipboard", methods=["POST"])
 @csrf.exempt
 def receive_clipboard_text():
-    """Public trusted-LAN endpoint for an iPhone Shortcut to set laptop text."""
-    if not _clipboard_peer_is_local():
+    """Trusted-LAN endpoint for a Shortcut to set laptop text."""
+    return _process_clipboard_request(require_local=True)
+
+
+@app.route("/api/clipboard/image", methods=["POST"])
+@csrf.exempt
+def receive_clipboard_image():
+    """Receive one image file and place it on the Windows image clipboard."""
+    return _process_clipboard_image_request(require_local=True)
+
+
+def _clipboard_request_authorized(require_local):
+    supplied_key = request.headers.get("X-SBM-Clipboard-Key", "")
+    if not supplied_key or not hmac.compare_digest(supplied_key, get_clipboard_api_key()):
+        return jsonify(error="Missing or invalid clipboard API key."), 401
+    if require_local and not _clipboard_peer_is_local():
         return jsonify(error="Clipboard sending is available only from a local network."), 403
+    return None
+
+
+def _process_clipboard_request(require_local):
+    denied = _clipboard_request_authorized(require_local)
+    if denied:
+        return denied
     if not request.is_json:
         return jsonify(error="Send JSON with a text field."), 415
     if request.content_length is None or request.content_length > MAX_CLIPBOARD_TEXT_BYTES + 4096:
@@ -538,6 +579,53 @@ def receive_clipboard_text():
         app.logger.warning("Could not set Windows clipboard text from local peer %s", peer, exc_info=True)
         return jsonify(error="Windows could not update the clipboard. Try again in a moment."), 503
     return jsonify(ok=True, message="Text copied to the laptop clipboard.")
+
+
+def _process_clipboard_image_request(require_local):
+    denied = _clipboard_request_authorized(require_local)
+    if denied:
+        return denied
+    if request.mimetype not in {"application/octet-stream", "binary/octet-stream"} \
+            and not (request.mimetype or "").startswith("image/"):
+        return jsonify(error="Send one image as a raw file request body."), 415
+    if request.content_length is None or request.content_length > MAX_CLIPBOARD_IMAGE_BYTES:
+        return jsonify(error="Image is too large or request size is missing. Maximum is 20 MB."), 413
+    image_bytes = request.get_data(cache=False, as_text=False)
+    if not image_bytes:
+        return jsonify(error="The image request body is empty."), 400
+    peer = request.remote_addr or "unknown"
+    if not _allow_clipboard_send(peer):
+        return jsonify(error="Too many clipboard sends. Wait briefly and try again."), 429
+    if os.name != "nt":
+        return jsonify(error="The laptop image clipboard is available in the Windows app."), 501
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(image_bytes)) as source:
+                if source.width * source.height > MAX_CLIPBOARD_IMAGE_PIXELS:
+                    return jsonify(error="Image dimensions exceed the 50 megapixel limit."), 413
+                image = ImageOps.exif_transpose(source)
+                image.load()
+                if image.mode in {"RGBA", "LA"} or "transparency" in image.info:
+                    rgba = image.convert("RGBA")
+                    flattened = Image.new("RGB", rgba.size, "white")
+                    flattened.paste(rgba, mask=rgba.getchannel("A"))
+                    image = flattened
+                else:
+                    image = image.convert("RGB")
+                bitmap = BytesIO()
+                image.save(bitmap, format="BMP")
+                dib_data = bitmap.getvalue()[14:]  # CF_DIB excludes the BMP file header.
+    except (UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning,
+            OSError, ValueError) as exc:
+        return jsonify(error="Unsupported or invalid image. Send a JPEG, PNG, GIF, WebP, or HEIC image."), 400
+    try:
+        set_windows_clipboard_image(dib_data)
+    except OSError:
+        app.logger.warning("Could not set Windows clipboard image from peer %s", peer, exc_info=True)
+        return jsonify(error="Windows could not update the image clipboard. Try again."), 503
+    return jsonify(ok=True, message="Image copied to the laptop clipboard.")
 
 
 @app.route("/remote-mouse")
@@ -1895,6 +1983,9 @@ if __name__ == "__main__":
     start_audit_flush_worker(app, interval_seconds=300)
     start_thumbnail_cleanup_worker()
     start_remote_control_cleanup_worker()
+    from clipboard_bridge import start_clipboard_bridge
+    clipboard_bridge_server, _clipboard_bridge_thread = start_clipboard_bridge()
+    print(f"Clipboard Shortcut bridge: http://127.0.0.1:{clipboard_bridge_server.server_port}/api/clipboard")
     addresses = sorted({item[4][0] for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
                         if not item[4][0].startswith(("127.", "169.254."))})
     if addresses:

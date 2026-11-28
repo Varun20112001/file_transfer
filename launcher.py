@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import ctypes
+import atexit
 import logging
 import os
+import shutil
 import sys
+import subprocess
 import threading
+import time
 import traceback
 import webbrowser
 from pathlib import Path
@@ -50,10 +54,17 @@ def bundled_resource(relative_path: str) -> Path:
 class SBMTrayApp:
     def __init__(self) -> None:
         self.server = None
+        self.clipboard_bridge = None
+        self.clipboard_bridge_thread = None
+        self.ngrok_process = None
+        self.ngrok_log_file = None
         self.server_thread = None
         self.audit_worker = None
         self.thumbnail_worker = None
         self.remote_control_worker = None
+        self._shutdown_lock = threading.Lock()
+        self._shutdown_complete = False
+        atexit.register(self.shutdown)
         self._start_server()
 
     @property
@@ -74,6 +85,9 @@ class SBMTrayApp:
             self.first_admin_needed = User.query.filter_by(role="admin").first() is None
             self.setup_token = sbm.get_setup_token(create=False) if self.first_admin_needed else None
         self.server = make_server("0.0.0.0", PORT, sbm.app, threaded=True)
+        from clipboard_bridge import start_clipboard_bridge
+        self.clipboard_bridge, self.clipboard_bridge_thread = start_clipboard_bridge()
+        self._start_ngrok_tunnel()
         self.audit_worker = start_audit_flush_worker(sbm.app, interval_seconds=300)
         self.thumbnail_worker = sbm.start_thumbnail_cleanup_worker()
         self.remote_control_worker = sbm.start_remote_control_cleanup_worker()
@@ -81,6 +95,55 @@ class SBMTrayApp:
                                               name="sbm-http-server", daemon=True)
         self.server_thread.start()
         logging.info("SBM server listening on port %s", PORT)
+        logging.info("SBM clipboard bridge listening on loopback port %s",
+                     self.clipboard_bridge.server_port)
+
+    def _start_ngrok_tunnel(self) -> None:
+        """Launch ngrok as a managed child process for the clipboard-only port."""
+        executable = shutil.which("ngrok")
+        if not executable:
+            logging.warning("ngrok was not found on PATH; remote clipboard tunnel is disabled")
+            return
+
+        log_path = INSTANCE_DIR / "ngrok.log"
+        try:
+            self.ngrok_log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self.ngrok_process = subprocess.Popen(
+                [executable, "http", str(self.clipboard_bridge.server_port)],
+                stdin=subprocess.DEVNULL,
+                stdout=self.ngrok_log_file,
+                stderr=subprocess.STDOUT,
+                cwd=str(INSTANCE_DIR),
+                creationflags=creation_flags,
+                close_fds=True,
+            )
+            # Catch common immediate failures (missing token, invalid config,
+            # or another process already using ngrok's local inspector port).
+            for _ in range(10):
+                if self.ngrok_process.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if self.ngrok_process.poll() is None:
+                logging.info("Started ngrok for clipboard bridge on port %s (pid %s)",
+                             self.clipboard_bridge.server_port, self.ngrok_process.pid)
+            else:
+                logging.error("ngrok exited during startup with code %s; see %s",
+                              self.ngrok_process.returncode, log_path)
+                self._close_ngrok_log()
+                self.ngrok_process = None
+        except Exception:
+            logging.exception("Could not start ngrok; see %s", log_path)
+            self._close_ngrok_log()
+            self.ngrok_process = None
+
+    def _close_ngrok_log(self) -> None:
+        if self.ngrok_log_file:
+            try:
+                self.ngrok_log_file.close()
+            except OSError:
+                pass
+            self.ngrok_log_file = None
 
     def _show_first_run_setup(self) -> None:
         if not self.first_admin_needed:
@@ -120,19 +183,45 @@ class SBMTrayApp:
             self.shutdown()
 
     def shutdown(self) -> None:
+        with self._shutdown_lock:
+            if self._shutdown_complete:
+                return
+            self._shutdown_complete = True
+
+        # Stop the public tunnel before taking down its private target.
         try:
-            if self.audit_worker:
-                self.audit_worker.shutdown()
-            if self.thumbnail_worker:
-                self.thumbnail_worker.shutdown()
-            if self.remote_control_worker:
-                self.remote_control_worker.shutdown()
-            if self.server:
-                self.server.shutdown()
-            if self.server_thread:
-                self.server_thread.join(timeout=5)
+            if self.ngrok_process and self.ngrok_process.poll() is None:
+                logging.info("Stopping ngrok process %s", self.ngrok_process.pid)
+                self.ngrok_process.terminate()
+                try:
+                    self.ngrok_process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.ngrok_process.kill()
+                    self.ngrok_process.wait(timeout=2)
         except Exception:
-            logging.exception("Error while stopping SBM")
+            logging.exception("Error while stopping ngrok")
+        self._close_ngrok_log()
+
+        for name, resource, method in (
+            ("audit worker", self.audit_worker, "shutdown"),
+            ("thumbnail worker", self.thumbnail_worker, "shutdown"),
+            ("remote-control worker", self.remote_control_worker, "shutdown"),
+            ("SBM server", self.server, "shutdown"),
+            ("clipboard bridge", self.clipboard_bridge, "shutdown"),
+        ):
+            if resource:
+                try:
+                    getattr(resource, method)()
+                except Exception:
+                    logging.exception("Error while stopping %s", name)
+
+        for name, thread in (("SBM server", self.server_thread),
+                             ("clipboard bridge", self.clipboard_bridge_thread)):
+            if thread:
+                try:
+                    thread.join(timeout=5)
+                except Exception:
+                    logging.exception("Error while joining %s thread", name)
 
 
 def main() -> None:

@@ -33,6 +33,7 @@ try {
         '--collect-all', 'alembic',
         '--collect-all', 'psycopg',
         '--collect-all', 'psutil',
+        '--hidden-import', 'clipboard_bridge',
         'launcher.py'
     )
     & $venvPython @bundleArgs
@@ -51,7 +52,11 @@ touchpad to control the laptop cursor. One finger moves, two fingers scroll,
 and the on-screen buttons click or drag.
 
 Open /clipboard on a phone for the no-login text sender, or create the iPhone
-Share Sheet Shortcut described in the project README.
+Share Sheet text or image Shortcut described in the project README. The image
+Shortcut sends its image file to /api/clipboard/image.
+For remote use, configure the ngrok authtoken once with `ngrok config add-authtoken`.
+SBM starts and stops the clipboard-only tunnel with the tray app. Never tunnel
+SBM's main port 8000. See data/ngrok.log for ngrok status details.
 
 The data folder is created beside SBM.exe on first launch. Keep it when updating;
 it contains accounts, audit history, the secret key, cached thumbnails, and

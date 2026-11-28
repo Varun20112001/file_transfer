@@ -8,19 +8,19 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/sbm.css') }}">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/sbm-logo.png') }}">
 </head>
-<body class="transfer-page clipboard-page">
+<body class="transfer-page clipboard-page" data-clipboard-key="{{ clipboard_api_key }}">
 <main>
   <header class="site-header">
     <img class="brand-mark" src="{{ url_for('static', filename='images/sbm-logo.png') }}" alt="" aria-hidden="true">
-    <div><p class="eyebrow">LOCAL CLIPBOARD LINK</p><h1>SBM <span>Text</span></h1></div>
+    <div><p class="eyebrow">LOCAL CLIPBOARD LINK</p><h1>SBM <span>Clipboard</span></h1></div>
     <a class="header-caption clipboard-back" href="{{ url_for('index') }}">Back to transfers</a>
   </header>
   <div class="signal-trail" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
   <section class="clipboard-panel" aria-labelledby="clipboardTitle">
     <p class="eyebrow">SEND TO LAPTOP</p>
-    <h2 id="clipboardTitle">Put text on the laptop clipboard</h2>
-    <p class="hint">Paste or type text here and send it. You can also use an iPhone Shortcut to send selected text or a shared URL.</p>
+    <h2 id="clipboardTitle">Send text or images to the laptop</h2>
+    <p class="hint">Paste text here, or use the iPhone Share Sheet Shortcut to send an image directly to the Windows clipboard.</p>
     <label class="clipboard-label" for="clipboardText">Text or URL</label>
     <textarea id="clipboardText" maxlength="131072" rows="7" placeholder="Paste a link, note, or any text…"></textarea>
     <div class="clipboard-actions">
@@ -35,9 +35,17 @@
       </select>
       <div class="clipboard-endpoint" id="clipboardEndpoint">http://{{ addresses[0] }}:{{ port }}/api/clipboard</div>
       <button id="copyClipboardEndpoint" class="ghost small" type="button">Copy endpoint</button>
+      <label class="clipboard-label" for="clipboardImageEndpoint">Image Shortcut endpoint</label>
+      <div class="clipboard-endpoint" id="clipboardImageEndpoint">http://{{ addresses[0] }}:{{ port }}/api/clipboard/image</div>
+      <button id="copyClipboardImageEndpoint" class="ghost small" type="button">Copy image endpoint</button>
+      <label class="clipboard-label" for="clipboardApiKey">Shortcut security header value</label>
+      <div class="clipboard-endpoint" id="clipboardApiKey">{{ clipboard_api_key }}</div>
+      <button id="copyClipboardApiKey" class="ghost small" type="button">Copy key</button>
+      <p class="hint">Add a request header named <code>X-SBM-Clipboard-Key</code> with this value. For remote use, point the Shortcut to your ngrok URL ending in <code>/api/clipboard</code>.</p>
+      <p class="hint">For an image Shortcut, use the image endpoint, set Request Body to <code>File</code>, and pass <code>Shortcut Input</code>.</p>
       <p class="hint">The phone and laptop need to be on a trusted local network, such as your iPhone USB hotspot connection.</p>
     </details>
-    <p class="clipboard-warning">No sign-in is required. Anyone on a reachable local network can replace the laptop clipboard, so keep SBM on a trusted network.</p>
+    <p class="clipboard-warning">No SBM account is required. Keep the key private. The ngrok bridge exposes only this clipboard action; never tunnel SBM's main port.</p>
   </section>
 </main>
 <script defer src="{{ url_for('static', filename='js/clipboard_sender.js') }}"></script>

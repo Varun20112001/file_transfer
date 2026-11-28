@@ -4,11 +4,16 @@
   const status = document.getElementById("clipboardStatus");
   const addressPicker = document.getElementById("clipboardAddress");
   const endpoint = document.getElementById("clipboardEndpoint");
+  const imageEndpoint = document.getElementById("clipboardImageEndpoint");
   const copyButton = document.getElementById("copyClipboardEndpoint");
+  const copyImageButton = document.getElementById("copyClipboardImageEndpoint");
+  const copyKeyButton = document.getElementById("copyClipboardApiKey");
+  const apiKey = document.body.dataset.clipboardKey;
   const port = Number(new URL(window.location.href).port || 8000);
 
   function updateEndpoint() {
     endpoint.textContent = `http://${addressPicker.value}:${port}/api/clipboard`;
+    imageEndpoint.textContent = `http://${addressPicker.value}:${port}/api/clipboard/image`;
   }
   addressPicker.addEventListener("change", updateEndpoint);
 
@@ -27,7 +32,7 @@
       const response = await fetch("/api/clipboard", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-SBM-Clipboard-Key": apiKey },
         body: JSON.stringify({ text }),
       });
       const result = await response.json().catch(() => ({}));
@@ -43,7 +48,18 @@
   });
 
   copyButton.addEventListener("click", async () => {
-    const value = endpoint.textContent;
+    await copyValue(endpoint.textContent, copyButton, "Copy endpoint");
+  });
+
+  copyImageButton.addEventListener("click", async () => {
+    await copyValue(imageEndpoint.textContent, copyImageButton, "Copy image endpoint");
+  });
+
+  copyKeyButton.addEventListener("click", async () => {
+    await copyValue(apiKey, copyKeyButton, "Copy key");
+  });
+
+  async function copyValue(value, button, label) {
     try {
       if (navigator.clipboard && window.isSecureContext) {
         await navigator.clipboard.writeText(value);
@@ -57,10 +73,10 @@
         document.execCommand("copy");
         temporary.remove();
       }
-      copyButton.textContent = "Copied";
-      setTimeout(() => { copyButton.textContent = "Copy endpoint"; }, 1600);
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = label; }, 1600);
     } catch (_) {
-      copyButton.textContent = "Select the endpoint above";
+      button.textContent = "Select the value above";
     }
-  });
+  }
 })();

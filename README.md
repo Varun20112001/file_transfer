@@ -102,17 +102,24 @@ Any signed-in SBM account can control the laptop, and only one phone can control
 
 ## Send text or URLs to the laptop clipboard
 
-Open **Text to laptop clipboard** on the transfer page, paste or type text, and tap **Send to laptop**. SBM replaces the Windows clipboard text; it does not save clipboard contents in the database or log them. This page and the API do not require an account.
+Open **Text to laptop clipboard** on the transfer page, paste or type text, and tap **Send to laptop**. SBM replaces the Windows clipboard text; it does not save clipboard contents in the database or log them. This page and the API do not require an SBM account. Requests require the generated `X-SBM-Clipboard-Key` header; the key is stored in `instance/clipboard-api.key` (or the portable app's `data/clipboard-api.key`). Keep that key private.
 
 ### Create an iPhone Share Sheet Shortcut
 
 1. Connect the iPhone to the same trusted network as SBM (including the iPhone USB hotspot connection). Open `http://<laptop-ip>:8000/clipboard` on the iPhone. Expand **Show the Shortcut endpoint**, choose the laptop IP the phone can reach, and copy the displayed `http://<laptop-ip>:8000/api/clipboard` address.
 2. In the iPhone **Shortcuts** app, create a shortcut and open its Details. Turn on **Show in Share Sheet** and allow **Text** and **URLs** as input types. Apple documents running shortcuts from another app’s Share Sheet [here](https://support.apple.com/guide/shortcuts/ios/apd163eb9f95/9.0/ios/26).
 3. Add **Get Contents of URL**. Set its URL to the endpoint copied above. Open the action’s options, set **Method** to `POST`, and set **Request Body** to `JSON` with key `text` and value **Shortcut Input**. Apple’s guide describes configuring POST and JSON request bodies [here](https://support.apple.com/guide/shortcuts/ios/apd58d46713f/ios).
-4. Optionally add **Show Result** after the request, then save the shortcut with a name such as **Send to SBM**.
-5. In Safari or another app, select a URL or text, tap **Share**, choose **Send to SBM**, and then paste on the laptop. For a URL, use the IP address for the current network; if the laptop’s address changes, update the Shortcut endpoint.
+4. In **Get Contents of URL**, open **Headers** and add `X-SBM-Clipboard-Key` with the key copied from the SBM clipboard page.
+5. Optionally add **Show Result** after the request, then save the shortcut with a name such as **Send to SBM**.
+6. In Safari or another app, select a URL or text, tap **Share**, choose **Send to SBM**, and then paste on the laptop. For a URL, use the IP address for the current network; if the laptop’s address changes, update the Shortcut endpoint.
 
-The endpoint accepts up to 256 KB per request, allows 30 sends per minute per device, and only accepts requests from local/private IP addresses. It is still unauthenticated and uses HTTP, so another device on the same trusted network can replace the clipboard. Do not expose port 8000 to the public internet.
+### Create an image-to-clipboard Shortcut
+
+Create a separate Shortcut named **Send Image to SBM**. In its Details, enable **Show in Share Sheet** and choose **Images** as the input type. Add **Get Contents of URL**, using the `/api/clipboard/image` endpoint shown on SBM's clipboard page (or your ngrok HTTPS URL followed by `/api/clipboard/image`). Set **Method** to `POST`, **Request Body** to `File`, and the file value to **Shortcut Input**. Add the `X-SBM-Clipboard-Key` header with the same key shown on the clipboard page. Optionally add **Show Result**. From Photos, tap **Share** and run **Send Image to SBM**; then paste into an image-capable Windows app. The endpoint accepts one JPEG, PNG, GIF, WebP, or HEIC image up to 20 MB and 50 megapixels. Transparent images are flattened onto white for the Windows bitmap clipboard.
+
+The LAN endpoint accepts up to 256 KB per request and allows 30 sends per minute per device. It requires the custom key and accepts local/private IP requests only. Do not expose port 8000 to the public internet.
+
+For remote use, SBM runs a separate clipboard-only bridge on `127.0.0.1:8765`. It has no file browsing, upload, login, or admin routes. Configure your ngrok authtoken locally once with `ngrok config add-authtoken <token>`. The tray app then starts `ngrok http 8765` when SBM starts and stops it when SBM exits. Use your assigned ngrok HTTPS domain with `/api/clipboard` in the Shortcut, and keep the same `X-SBM-Clipboard-Key` header. Do not tunnel port 8000. Ngrok output is written to `data/ngrok.log`; the clipboard key stays in SBM's local data folder and is not printed to logs. If ngrok is not configured or fails to start, SBM itself still runs.
 
 Signed-in users can rename files and folders from Browse or Favorites; SBM records the user, time, drive, old path, new path, and outcome in the audit history. The configured upload folder and its parent folders cannot be renamed. Admins can delete files or folders with the **×** control; folder deletion is recursive and permanent, asks for confirmation, and records the signed-in admin and outcome.
 
