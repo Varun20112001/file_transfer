@@ -25,6 +25,66 @@ MAX_ZIP_FILES = 100_000            # safety limits for zip extraction
 MAX_ZIP_BYTES = 50 * 1024 ** 3     # 50 GB uncompressed
 OUTGOING_TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 
+_clipboard_url_notifier = None
+_clipboard_url_notifier_lock = threading.Lock()
+
+
+def set_clipboard_url_notifier(callback):
+    """Register the desktop launcher callback for successfully received URLs."""
+    global _clipboard_url_notifier
+    with _clipboard_url_notifier_lock:
+        _clipboard_url_notifier = callback
+
+
+def _classify_standalone_http_url(value):
+    """Return (normalized URL, reason); never extract links from other text."""
+    if not isinstance(value, str):
+        return None, "not_text"
+    candidate = value.strip()
+    if not candidate:
+        return None, "empty"
+    if any(character.isspace() or ord(character) < 32 for character in candidate):
+        return None, "contains_whitespace"
+    try:
+        parsed = urlparse(candidate)
+        # Accessing .port also validates malformed port values.
+        _ = parsed.port
+        if parsed.scheme.lower() not in {"http", "https"}:
+            return None, "not_http_url"
+        if not parsed.hostname:
+            return None, "missing_hostname"
+        if parsed.username is not None or parsed.password is not None:
+            return None, "credentials_not_allowed"
+        return candidate, "standalone_http_url"
+    except ValueError:
+        return None, "malformed_url"
+
+
+def _notify_clipboard_url(value, request_id):
+    candidate_url, reason = _classify_standalone_http_url(value)
+    if candidate_url is None:
+        app.logger.info(
+            "Clipboard request id=%s URL notification skipped reason=%s",
+            request_id, reason,
+        )
+        return "skipped"
+    with _clipboard_url_notifier_lock:
+        callback = _clipboard_url_notifier
+    if callback is None:
+        app.logger.warning(
+            "Clipboard request id=%s URL notification unavailable: no desktop notifier",
+            request_id,
+        )
+        return "unavailable"
+    try:
+        callback(candidate_url, request_id)
+        app.logger.info("Clipboard request id=%s URL notification queued", request_id)
+        return "queued"
+    except Exception:
+        # A desktop popup is best-effort and must never fail clipboard delivery.
+        app.logger.exception("Clipboard request id=%s could not queue URL notification", request_id)
+        return "queue_error"
+
 
 app = Flask(__name__,
              template_folder=os.path.join('templates'),
@@ -573,11 +633,14 @@ def _process_clipboard_request(require_local):
         return jsonify(error="Too many clipboard sends. Wait briefly and try again."), 429
     if os.name != "nt":
         return jsonify(error="The laptop clipboard bridge is available in the Windows app."), 501
+    request_id = uuid.uuid4().hex[:12]
     try:
         set_windows_clipboard_text(text_value)
     except OSError:
         app.logger.warning("Could not set Windows clipboard text from local peer %s", peer, exc_info=True)
         return jsonify(error="Windows could not update the clipboard. Try again in a moment."), 503
+    app.logger.info("Clipboard request id=%s Windows clipboard updated", request_id)
+    _notify_clipboard_url(text_value, request_id)
     return jsonify(ok=True, message="Text copied to the laptop clipboard.")
 
 

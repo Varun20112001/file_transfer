@@ -6,14 +6,22 @@ import ctypes
 import atexit
 import logging
 import os
+import queue
 import shutil
 import sys
 import subprocess
 import threading
 import time
 import traceback
+import uuid
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
 
 
 APP_NAME = "SBM File Transfer"
@@ -62,6 +70,14 @@ class SBMTrayApp:
         self.audit_worker = None
         self.thumbnail_worker = None
         self.remote_control_worker = None
+        self.url_notification_queue = queue.Queue(maxsize=1)
+        self.url_notification_stop = threading.Event()
+        self.url_notification_thread = threading.Thread(
+            target=self._tk_notification_worker,
+            name="sbm-url-notifications",
+            daemon=True,
+        )
+        self.url_notification_thread.start()
         self._shutdown_lock = threading.Lock()
         self._shutdown_complete = False
         atexit.register(self.shutdown)
@@ -78,6 +94,7 @@ class SBMTrayApp:
         from werkzeug.serving import make_server
 
         self.sbm = sbm
+        sbm.set_clipboard_url_notifier(self._queue_url_notification)
         with sbm.app.app_context():
             migrate_upgrade(directory=os.path.join(os.path.dirname(sbm.__file__), "migrations"))
             sbm.ensure_app_settings()
@@ -97,6 +114,181 @@ class SBMTrayApp:
         logging.info("SBM server listening on port %s", PORT)
         logging.info("SBM clipboard bridge listening on loopback port %s",
                      self.clipboard_bridge.server_port)
+
+    def _queue_url_notification(self, url: str, request_id: str) -> None:
+        """Accept a URL from request threads without touching desktop UI state."""
+        if self.url_notification_stop.is_set():
+            logging.warning("URL notification id=%s dropped because SBM is shutting down", request_id)
+            return
+        try:
+            self.url_notification_queue.put_nowait((url, request_id))
+        except queue.Full:
+            # Keep only the newest URL if the desktop popup loop is busy.
+            try:
+                _old_url, replaced_id = self.url_notification_queue.get_nowait()
+                logging.info("URL notification id=%s replaced pending id=%s", request_id, replaced_id)
+            except queue.Empty:
+                pass
+            try:
+                self.url_notification_queue.put_nowait((url, request_id))
+            except queue.Full:
+                logging.warning("URL notification id=%s could not enter the queue", request_id)
+
+    def _test_url_notification(self, _icon=None, _item=None) -> None:
+        """Queue a fixed test URL without changing the Windows clipboard."""
+        request_id = "traytest-" + uuid.uuid4().hex[:8]
+        self._queue_url_notification("https://example.com/", request_id)
+        logging.info("Tray test URL notification queued id=%s", request_id)
+
+    def _tk_notification_worker(self) -> None:
+        """Display clickable SBM popups in a Tk event loop owned by this thread."""
+        if os.name != "nt" or tk is None:
+            logging.error("Tk URL notification unavailable: tkinter could not be imported")
+            return
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            popup_state = {"window": None, "timer": None}
+
+            def dismiss_popup():
+                timer = popup_state.get("timer")
+                if timer is not None:
+                    try:
+                        root.after_cancel(timer)
+                    except tk.TclError:
+                        pass
+                    popup_state["timer"] = None
+                window = popup_state.get("window")
+                if window is not None:
+                    try:
+                        window.destroy()
+                    except tk.TclError:
+                        pass
+                    popup_state["window"] = None
+
+            def apply_windows_glass(window):
+                """Apply the Windows acrylic backdrop and rounded toast corners."""
+                try:
+                    class AccentPolicy(ctypes.Structure):
+                        _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int),
+                                    ("gradient_color", ctypes.c_uint), ("animation_id", ctypes.c_int)]
+
+                    class CompositionAttributeData(ctypes.Structure):
+                        _fields_ = [("attribute", ctypes.c_int),
+                                    ("data", ctypes.POINTER(AccentPolicy)),
+                                    ("size", ctypes.c_size_t)]
+
+                    accent = AccentPolicy(4, 2, 0xD9361920, 0)
+                    data = CompositionAttributeData(19, ctypes.pointer(accent), ctypes.sizeof(accent))
+                    hwnd = window.winfo_id()
+                    set_composition = ctypes.windll.user32.SetWindowCompositionAttribute
+                    set_composition.argtypes = [ctypes.c_void_p, ctypes.POINTER(CompositionAttributeData)]
+                    set_composition.restype = ctypes.c_int
+                    if not set_composition(hwnd, ctypes.byref(data)):
+                        window.attributes("-alpha", 0.96)
+
+                    corner = ctypes.c_int(2)
+                    set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+                    set_attribute.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                              ctypes.c_void_p, ctypes.c_uint]
+                    set_attribute.restype = ctypes.c_long
+                    set_attribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+                except (AttributeError, OSError, tk.TclError):
+                    try:
+                        window.attributes("-alpha", 0.96)
+                    except tk.TclError:
+                        pass
+
+            def show_popup(url: str, request_id: str):
+                dismiss_popup()
+                host = urlparse(url).hostname or "Link received"
+                shown_url = url if len(url) <= 58 else url[:55] + "..."
+                window = tk.Toplevel(root)
+                popup_state["window"] = window
+                window.overrideredirect(True)
+                window.attributes("-topmost", True)
+                window.configure(bg="#201936")
+
+                card = tk.Frame(window, bg="#201936", padx=16, pady=13,
+                                highlightthickness=2, highlightbackground="#D9FF4F")
+                card.pack(fill="both", expand=True)
+                header = tk.Frame(card, bg="#201936")
+                header.pack(fill="x")
+                title = tk.Label(header, text="SBM CLIPBOARD", anchor="w",
+                                 bg="#201936", fg="#D9FF4F",
+                                 font=("Segoe UI", 9, "bold"))
+                title.pack(side="left", fill="x", expand=True)
+                address = tk.Label(card, text="URL copied to laptop", anchor="w",
+                                   bg="#201936", fg="#FFF3D5",
+                                   font=("Segoe UI", 12, "bold"))
+                address.pack(fill="x", pady=(3, 0))
+                detail = tk.Label(card, text=host + "  " + shown_url, anchor="w",
+                                  bg="#201936", fg="#D5D0E4",
+                                  font=("Segoe UI", 9), wraplength=365, justify="left")
+                detail.pack(fill="x", pady=(1, 8))
+                actions = tk.Frame(card, bg="#201936")
+                actions.pack(fill="x")
+
+                def open_link(_event=None):
+                    dismiss_popup()
+                    try:
+                        webbrowser.open(url, new=2)
+                        logging.info("Tk URL notification id=%s opened in browser", request_id)
+                    except Exception as exc:
+                        logging.error("Tk URL notification id=%s could not open browser error=%s",
+                                      request_id, type(exc).__name__)
+
+                def close_link(_event=None):
+                    dismiss_popup()
+                    return "break"
+
+                open_button = tk.Button(
+                    actions, text="Open in browser", command=open_link,
+                    bg="#D9FF4F", fg="#201936", activebackground="#C6EA3D",
+                    activeforeground="#201936", relief="flat", borderwidth=0,
+                    padx=11, pady=5, font=("Segoe UI", 9, "bold"), cursor="hand2",
+                )
+                open_button.pack(side="left")
+                for widget in (window, card, title, address, detail):
+                    widget.bind("<Button-1>", open_link)
+
+                close_button = tk.Button(
+                    header, text="\u00D7", command=close_link,
+                    bg="#342B4D", fg="#FFF3D5", activebackground="#FF6B4A",
+                    activeforeground="#201936", relief="flat", borderwidth=0,
+                    padx=8, pady=1, font=("Segoe UI", 14), cursor="hand2",
+                )
+                close_button.pack(side="right", padx=(8, 0))
+
+                window.update_idletasks()
+                width = 410
+                height = window.winfo_reqheight()
+                x = max(20, root.winfo_screenwidth() - width - 20)
+                y = max(20, root.winfo_screenheight() - height - 48)
+                window.geometry(f"{width}x{height}+{x}+{y}")
+                window.update_idletasks()
+                apply_windows_glass(window)
+                popup_state["timer"] = root.after(10000, dismiss_popup)
+                logging.info("Tk URL notification id=%s displayed", request_id)
+
+            def poll_notifications():
+                if self.url_notification_stop.is_set():
+                    dismiss_popup()
+                    root.destroy()
+                    return
+                try:
+                    url, request_id = self.url_notification_queue.get_nowait()
+                except queue.Empty:
+                    pass
+                else:
+                    show_popup(url, request_id)
+                root.after(100, poll_notifications)
+
+            logging.info("Tk URL notification window started")
+            root.after(100, poll_notifications)
+            root.mainloop()
+        except Exception as exc:
+            logging.exception("Tk URL notification window failed error=%s", type(exc).__name__)
 
     def _start_ngrok_tunnel(self) -> None:
         """Launch ngrok as a managed child process for the clipboard-only port."""
@@ -173,6 +365,7 @@ class SBMTrayApp:
         menu = pystray.Menu(
             pystray.MenuItem("Open admin", self._open_admin, default=True),
             pystray.MenuItem("Show phone QR code", self._show_qr),
+            pystray.MenuItem("Test URL notification", self._test_url_notification),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Exit SBM", self._exit),
         )
@@ -222,6 +415,12 @@ class SBMTrayApp:
                     thread.join(timeout=5)
                 except Exception:
                     logging.exception("Error while joining %s thread", name)
+
+        if getattr(self, "sbm", None):
+            self.sbm.set_clipboard_url_notifier(None)
+        self.url_notification_stop.set()
+        if self.url_notification_thread:
+            self.url_notification_thread.join(timeout=2)
 
 
 def main() -> None:

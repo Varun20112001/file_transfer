@@ -12,9 +12,23 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 }
 
 Push-Location $projectRoot
+$previousTclLibrary = $env:TCL_LIBRARY
+$previousTkLibrary = $env:TK_LIBRARY
 try {
     & $venvPython -m pip install -r requirements.txt pyinstaller
     if ($LASTEXITCODE -ne 0) { throw 'Installing SBM packaging dependencies failed.' }
+
+    # Some Windows Python distributions install Tcl/Tk under <base>\tcl rather
+    # than <base>\tcl8.6 and do not set these environment variables. PyInstaller
+    # treats Tkinter as unavailable in that case and silently excludes it.
+    $pythonBase = (& $venvPython -c 'import sys; print(sys.base_prefix)').Trim()
+    $tclLibrary = Join-Path $pythonBase 'tcl\tcl8.6'
+    $tkLibrary = Join-Path $pythonBase 'tcl\tk8.6'
+    if ((Test-Path -LiteralPath (Join-Path $tclLibrary 'init.tcl')) -and
+        (Test-Path -LiteralPath (Join-Path $tkLibrary 'tk.tcl'))) {
+        $env:TCL_LIBRARY = $tclLibrary
+        $env:TK_LIBRARY = $tkLibrary
+    }
 
     $bundleArgs = @(
         '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed', '--onedir',
@@ -24,6 +38,7 @@ try {
         '--add-data', 'static;static',
         '--add-data', 'migrations;migrations',
         '--hidden-import', 'logging.config',
+        '--hidden-import', 'tkinter',
         '--collect-all', 'pillow_heif',
         '--collect-all', 'pystray',
         '--collect-all', 'qrcode',
@@ -44,7 +59,8 @@ try {
 SBM Portable
 
 Run SBM.exe. It stays in the Windows notification area (system tray).
-Right-click the tray icon for Open admin, Show phone QR code, or Exit SBM.
+Right-click the tray icon for Open admin, Show phone QR code, Test URL
+notification, or Exit SBM.
 The first run opens the one-time administrator setup dialog.
 
 While signed in, open Remote mouse from the transfer page to use a phone
@@ -54,6 +70,8 @@ and the on-screen buttons click or drag.
 Open /clipboard on a phone for the no-login text sender, or create the iPhone
 Share Sheet text or image Shortcut described in the project README. The image
 Shortcut sends its image file to /api/clipboard/image.
+Standalone HTTP or HTTPS URLs sent to the clipboard show a small SBM popup
+near the lower-right corner; click it to open the URL in the default browser.
 For remote use, configure the ngrok authtoken once with `ngrok config add-authtoken`.
 SBM starts and stops the clipboard-only tunnel with the tray app. Never tunnel
 SBM's main port 8000. See data/ngrok.log for ngrok status details.
@@ -105,5 +123,7 @@ first-admin setup (initially SBM_SAVE_DIR or D:\Documents\transfer).
     }
     Write-Host "Portable package created: $portableZip"
 } finally {
+    $env:TCL_LIBRARY = $previousTclLibrary
+    $env:TK_LIBRARY = $previousTkLibrary
     Pop-Location
 }
