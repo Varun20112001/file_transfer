@@ -73,8 +73,11 @@ Shortcut sends its image file to /api/clipboard/image.
 Standalone HTTP or HTTPS URLs sent to the clipboard show a small SBM popup
 near the lower-right corner; click it to open the URL in the default browser.
 For remote use, configure the ngrok authtoken once with `ngrok config add-authtoken`.
-SBM starts and stops the clipboard-only tunnel with the tray app. Never tunnel
-SBM's main port 8000. See data/ngrok.log for ngrok status details.
+SBM starts and stops the loopback bridge tunnel with the tray app. The bridge
+supports clipboard transfer and secret-scoped, read-only file shares; it does
+not expose the general drive browser or admin pages. Never tunnel port 8000.
+Share links expire and can optionally require a passcode. See data/ngrok.log
+for ngrok status details and the project README for recipient and link guidance.
 
 The data folder is created beside SBM.exe on first launch. Keep it when updating;
 it contains accounts, audit history, the secret key, cached thumbnails, and

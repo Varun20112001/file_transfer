@@ -57,6 +57,43 @@ class Favorite(db.Model):
     )
 
 
+class Share(db.Model):
+    """A revocable, time-limited capability to read selected paths."""
+    id = db.Column(db.Integer, primary_key=True)
+    owner_user_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"),
+                              nullable=False, index=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True)
+    public_base_url = db.Column(db.String(512), nullable=False)
+    passcode_hash = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False,
+                           default=lambda: datetime.now(timezone.utc), index=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+    revoked_at = db.Column(db.DateTime(timezone=True), nullable=True, index=True)
+    owner = db.relationship(User, lazy="joined")
+    entries = db.relationship("ShareEntry", cascade="all, delete-orphan", lazy="selectin")
+
+
+class ShareEntry(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    share_id = db.Column(db.Integer, db.ForeignKey("share.id", ondelete="CASCADE"),
+                         nullable=False, index=True)
+    drive = db.Column(db.String(3), nullable=False)
+    path = db.Column(db.Text, nullable=False)
+    item_type = db.Column(db.String(16), nullable=False)
+    name = db.Column(db.String(255), nullable=False)
+
+
+class ShareAccessEvent(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    share_id = db.Column(db.Integer, db.ForeignKey("share.id", ondelete="CASCADE"),
+                         nullable=False, index=True)
+    action = db.Column(db.String(24), nullable=False, index=True)
+    drive = db.Column(db.String(3), nullable=True)
+    path = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False,
+                           default=lambda: datetime.now(timezone.utc), index=True)
+
+
 class AuditBuffer:
     """Thread-safe in-memory audit queue, bulk committed at a record threshold or timer."""
 

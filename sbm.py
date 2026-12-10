@@ -1,9 +1,10 @@
 # receive_chunked.py  (pip install flask)
 import atexit, hashlib, hmac, mimetypes, os, re, json, shutil, socket, uuid, threading, zipfile, time, secrets, ctypes, warnings
 import ipaddress
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from io import BytesIO
 from urllib.parse import urlparse
+from urllib.request import ProxyHandler, Request, build_opener
 from flask import Flask, Response, abort, request, jsonify, render_template, send_file, stream_with_context, url_for, redirect, flash
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
 from flask_migrate import upgrade as migrate_upgrade
@@ -13,8 +14,9 @@ from pillow_heif import register_heif_opener
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy import or_
-from database import db, migrate, User, AuditEvent, Favorite, AppSetting, audit_buffer, start_audit_flush_worker
+from sqlalchemy import or_, func
+from database import (db, migrate, User, AuditEvent, Favorite, AppSetting, Share,
+                      ShareEntry, ShareAccessEvent, audit_buffer, start_audit_flush_worker)
 from windows_clipboard import set_image_dib as set_windows_clipboard_image
 from windows_clipboard import set_text as set_windows_clipboard_text
 
@@ -111,7 +113,7 @@ def cleanup_outgoing_archives():
     except OSError:
         return
     for entry in entries:
-        if entry.name.startswith("sbm-download-") and entry.name.endswith((".zip", ".tmp")):
+        if entry.name.startswith(("sbm-download-", "sbm-share-")) and entry.name.endswith((".zip", ".tmp")):
             try:
                 if entry.is_file(follow_symlinks=False):
                     os.remove(entry.path)
@@ -160,6 +162,8 @@ THUMBNAIL_CACHE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 THUMBNAIL_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 download_tickets = {}
 download_ticket_lock = threading.Lock()
+public_share_tickets = {}
+public_share_ticket_lock = threading.Lock()
 setup_lock = threading.Lock()
 ID_RE = re.compile(r"^[0-9a-f]{6,32}$")
 # Allow unrelated uploads to assemble concurrently while preventing duplicate
@@ -1177,6 +1181,539 @@ def _ticket(user_id, kind, drive, path, filename=None):
         download_tickets[token] = {"user_id": user_id, "kind": kind, "drive": drive, "path": path,
                                   "filename": filename, "expires": expires}
     return token
+
+
+def get_public_share_base_url():
+    """Resolve the HTTPS origin for the existing, clipboard-bridge ngrok tunnel."""
+    configured = os.getenv("SBM_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if configured:
+        parsed = urlparse(configured)
+        if parsed.scheme == "https" and parsed.netloc and parsed.path in {"", "/"} \
+                and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment:
+            return configured
+        return None
+
+    inspector = os.getenv("SBM_NGROK_INSPECTOR_URL", "http://127.0.0.1:4040").rstrip("/")
+    bridge_port = int(os.getenv("SBM_CLIPBOARD_BRIDGE_PORT", "8765"))
+    try:
+        request_ = Request(inspector + "/api/tunnels", headers={"Accept": "application/json"})
+        with build_opener(ProxyHandler({})).open(request_, timeout=0.7) as response:
+            tunnels = json.loads(response.read(1024 * 1024)).get("tunnels", [])
+        for tunnel in tunnels:
+            public_url = str(tunnel.get("public_url", "")).rstrip("/")
+            address = str((tunnel.get("config") or {}).get("addr", ""))
+            try:
+                parsed_public = urlparse(public_url)
+                parsed_address = urlparse(address if "://" in address else "http://" + address)
+                address_port = parsed_address.port
+            except ValueError:
+                continue
+            if (parsed_public.scheme == "https" and parsed_public.netloc
+                    and not parsed_public.username and not parsed_public.password
+                    and address_port == bridge_port):
+                return public_url
+    except (OSError, ValueError, json.JSONDecodeError):
+        app.logger.info("Public share link unavailable: ngrok inspector is not responding")
+    return None
+
+
+def _hash_share_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _share_is_active(share):
+    if not share or share.revoked_at:
+        return False
+    expires_at = share.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at > datetime.now(timezone.utc)
+
+
+def _share_status(share):
+    if share.revoked_at:
+        return "revoked"
+    return "active" if _share_is_active(share) else "expired"
+
+
+def _owned_share_or_404(share_id):
+    share = db.session.get(Share, share_id)
+    if not share or (share.owner_user_id != current_user.id and current_user.role != "admin"):
+        abort(404)
+    return share
+
+
+@app.route("/api/share-links", methods=["GET"])
+@login_required
+def list_share_links():
+    query = Share.query
+    if current_user.role != "admin":
+        query = query.filter_by(owner_user_id=current_user.id)
+    shares = query.order_by(Share.created_at.desc()).limit(200).all()
+    result = []
+    for share in shares:
+        entries = [{"name": entry.name, "type": entry.item_type, "drive": entry.drive}
+                   for entry in share.entries]
+        counts = dict(db.session.query(ShareAccessEvent.action, func.count(ShareAccessEvent.id))
+                      .filter_by(share_id=share.id).group_by(ShareAccessEvent.action).all())
+        result.append({
+            "id": share.id,
+            "created_at": share.created_at.isoformat(),
+            "expires_at": share.expires_at.isoformat(),
+            "status": _share_status(share),
+            "entries": entries,
+            "views": counts.get("view", 0),
+            "previews": counts.get("preview", 0),
+            "downloads": counts.get("download", 0) + counts.get("archive", 0),
+            "has_passcode": bool(share.passcode_hash),
+        })
+    return jsonify(shares=result)
+
+
+@app.route("/api/share-links", methods=["POST"])
+@login_required
+def create_share_link():
+    body = request.get_json(silent=True) or {}
+    requested = body.get("items")
+    if not isinstance(requested, list) or not requested or len(requested) > 2000:
+        return jsonify(error="Select between 1 and 2,000 files or folders."), 400
+    try:
+        expires_days = int(body.get("expires_in_days", 7))
+    except (TypeError, ValueError):
+        expires_days = 0
+    if expires_days not in {1, 7, 30}:
+        return jsonify(error="Choose an expiry of 1, 7, or 30 days."), 400
+    passcode = body.get("passcode", "")
+    if not isinstance(passcode, str) or (passcode and not 4 <= len(passcode) <= 64):
+        return jsonify(error="A passcode must be 4 to 64 characters."), 400
+    base_url = get_public_share_base_url()
+    if not base_url:
+        return jsonify(error="The ngrok HTTPS link is unavailable. Check that ngrok is running, or set SBM_PUBLIC_BASE_URL."), 503
+
+    checked = []
+    try:
+        for item in requested:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid selected item.")
+            drive = item.get("drive", "")
+            relative_path = item.get("path", "")
+            if not isinstance(relative_path, str) or not relative_path.strip():
+                raise ValueError("Drive roots cannot be shared. Select a file or folder.")
+            full_path = resolve_drive_path(drive, relative_path)
+            root = next(root for root in list_fixed_drives() if root[:2].casefold() == drive[:2].casefold())
+            if os.path.normcase(os.path.realpath(full_path)) == os.path.normcase(os.path.realpath(root)):
+                raise ValueError("Drive roots cannot be shared.")
+            if not os.path.isfile(full_path) and not os.path.isdir(full_path):
+                raise ValueError("Selected items must be files or folders.")
+            item_type = "directory" if os.path.isdir(full_path) else "file"
+            checked.append({"drive": drive[:2].upper(), "path": drive_relative_path(root, full_path),
+                            "full_path": full_path, "type": item_type,
+                            "name": os.path.basename(full_path.rstrip(os.sep))})
+    except (ValueError, StopIteration, HTTPException) as error:
+        message = error.description if isinstance(error, HTTPException) else str(error)
+        return jsonify(error=message or "A selected item is unavailable."), 400
+
+    # Drop duplicate roots and children already covered by a selected folder.
+    checked.sort(key=lambda entry: (entry["drive"], len(entry["path"].split("/")), entry["path"].casefold()))
+    entries = []
+    for item in checked:
+        covered = any(parent["drive"] == item["drive"] and parent["type"] == "directory"
+                      and _path_contains(os.path.normcase(parent["full_path"]),
+                                         os.path.normcase(item["full_path"]))
+                      for parent in entries)
+        if not covered:
+            entries.append(item)
+    if not entries:
+        return jsonify(error="No accessible items remain in this selection."), 400
+
+    token = secrets.token_urlsafe(32)
+    share = Share(
+        owner_user_id=current_user.id,
+        token_hash=_hash_share_token(token),
+        public_base_url=base_url,
+        passcode_hash=generate_password_hash(passcode) if passcode else None,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=expires_days),
+    )
+    for item in entries:
+        share.entries.append(ShareEntry(drive=item["drive"], path=item["path"],
+                                        item_type=item["type"], name=item["name"]))
+    db.session.add(share)
+    db.session.flush()
+    db.session.add(ShareAccessEvent(share_id=share.id, action="created"))
+    db.session.commit()
+    return jsonify(id=share.id, url=f"{base_url}/share#{token}", expires_at=share.expires_at.isoformat()), 201
+
+
+@app.route("/api/share-links/<int:share_id>/revoke", methods=["POST"])
+@login_required
+def revoke_share_link(share_id):
+    share = _owned_share_or_404(share_id)
+    if not share.revoked_at:
+        share.revoked_at = datetime.now(timezone.utc)
+        db.session.add(ShareAccessEvent(share_id=share.id, action="revoked"))
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@app.route("/api/share-links/<int:share_id>/refresh", methods=["POST"])
+@login_required
+def refresh_share_link(share_id):
+    share = _owned_share_or_404(share_id)
+    if not _share_is_active(share):
+        return jsonify(error="This share has expired or was revoked."), 410
+    base_url = get_public_share_base_url()
+    if not base_url:
+        return jsonify(error="The ngrok HTTPS link is unavailable. Check that ngrok is running."), 503
+    token = secrets.token_urlsafe(32)
+    share.token_hash = _hash_share_token(token)
+    share.public_base_url = base_url
+    db.session.add(ShareAccessEvent(share_id=share.id, action="link_refreshed"))
+    db.session.commit()
+    return jsonify(url=f"{base_url}/share#{token}")
+
+
+@app.route("/api/share-links/<int:share_id>/events")
+@login_required
+def share_link_events(share_id):
+    share = _owned_share_or_404(share_id)
+    events = (ShareAccessEvent.query.filter_by(share_id=share.id)
+              .order_by(ShareAccessEvent.created_at.desc(), ShareAccessEvent.id.desc())
+              .limit(100).all())
+    return jsonify(events=[{"action": event.action, "drive": event.drive, "path": event.path,
+                            "created_at": event.created_at.isoformat()} for event in events])
+
+
+def authenticate_public_share(token, supplied_passcode=""):
+    if not isinstance(token, str) or not token or len(token) > 200:
+        abort(401)
+    digest = _hash_share_token(token)
+    share = Share.query.filter_by(token_hash=digest).first()
+    if not share or not hmac.compare_digest(digest, share.token_hash):
+        abort(404)
+    if not _share_is_active(share):
+        abort(410, description="This share link has expired or was revoked.")
+    if share.passcode_hash:
+        if not supplied_passcode:
+            abort(401, description="passcode_required")
+        if not check_password_hash(share.passcode_hash, supplied_passcode):
+            abort(403, description="Incorrect passcode.")
+    return share
+
+
+def _share_entry_or_404(share, entry_id):
+    try:
+        entry_id = int(entry_id)
+    except (TypeError, ValueError):
+        abort(404)
+    entry = ShareEntry.query.filter_by(id=entry_id, share_id=share.id).first()
+    if not entry:
+        abort(404)
+    return entry
+
+
+def resolve_shared_path(share, entry_id, subpath=""):
+    """Resolve an item only if it remains under one of the share's stored roots."""
+    entry = _share_entry_or_404(share, entry_id)
+    if not isinstance(subpath, str):
+        abort(400, description="invalid shared path")
+    normalized = subpath.replace("\\", "/")
+    if "\x00" in normalized or normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        abort(400, description="invalid shared path")
+    parts = normalized.split("/") if normalized else []
+    if any(not part or part in {".", ".."} or ":" in part for part in parts):
+        abort(400, description="invalid shared path")
+    if entry.item_type != "directory" and parts:
+        abort(404)
+    joined = "/".join(part for part in (entry.path, normalized) if part)
+    full_path = resolve_drive_path(entry.drive, joined)
+    root_path = resolve_drive_path(entry.drive, entry.path)
+    try:
+        within = os.path.normcase(os.path.commonpath([os.path.realpath(root_path), os.path.realpath(full_path)])) \
+            == os.path.normcase(os.path.realpath(root_path))
+    except ValueError:
+        within = False
+    if not within:
+        abort(404)
+    return entry, full_path
+
+
+def _public_item_type(path):
+    if os.path.isdir(path):
+        return "directory"
+    extension = os.path.splitext(path)[1].lower()
+    if extension in IMAGE_EXTENSIONS:
+        return "image"
+    if extension in VIDEO_EXTENSIONS:
+        return "video"
+    return "file"
+
+
+def list_public_share_items(share, entry_id=None, subpath=""):
+    if entry_id is None:
+        items = []
+        for entry in share.entries:
+            try:
+                _entry, path = resolve_shared_path(share, entry.id, "")
+                if not os.path.isfile(path) and not os.path.isdir(path):
+                    continue
+                info = os.stat(path)
+                items.append({"entry_id": entry.id, "subpath": "", "name": entry.name,
+                              "type": _public_item_type(path),
+                              "size": info.st_size if os.path.isfile(path) else None,
+                              "modified_at": info.st_mtime})
+            except (OSError, HTTPException):
+                continue
+        return items, ""
+
+    entry, directory = resolve_shared_path(share, entry_id, subpath)
+    if not os.path.isdir(directory):
+        abort(400, description="shared item is not a folder")
+    items = []
+    try:
+        with os.scandir(directory) as scan:
+            children = sorted(scan, key=lambda child: (not child.is_dir(follow_symlinks=False), child.name.casefold()))
+    except OSError:
+        abort(403, description="this shared folder cannot be read")
+    for child in children:
+        child_path = os.path.join(directory, child.name)
+        try:
+            if _is_reparse_point(child_path):
+                continue
+            relative = "/".join(part for part in (subpath, child.name) if part)
+            _resolved_entry, resolved = resolve_shared_path(share, entry.id, relative)
+            is_dir = child.is_dir(follow_symlinks=False)
+            if (is_dir and not os.path.isdir(resolved)) or (not is_dir and not os.path.isfile(resolved)):
+                continue
+            stat_result = child.stat(follow_symlinks=False)
+            items.append({"entry_id": entry.id, "subpath": relative, "name": child.name,
+                          "type": "directory" if is_dir else _public_item_type(resolved),
+                          "size": None if is_dir else stat_result.st_size,
+                          "modified_at": stat_result.st_mtime})
+        except (OSError, HTTPException):
+            continue
+    return items, entry.name if not subpath else os.path.basename(subpath)
+
+
+def _record_share_access(share, action, entry=None, path=None):
+    db.session.add(ShareAccessEvent(
+        share_id=share.id, action=action,
+        drive=entry.drive if entry else None,
+        path=path if path is not None else (entry.path if entry else None),
+    ))
+    db.session.commit()
+
+
+def _public_archive_entries(share, selected_items, base_entry_id=None, base_subpath=""):
+    if not isinstance(selected_items, list) or not selected_items or len(selected_items) > MAX_ZIP_FILES:
+        abort(400, description="select one or more shared files or folders")
+    base_entry = None
+    base_path = None
+    if base_entry_id is not None:
+        base_entry, base_path = resolve_shared_path(share, base_entry_id, base_subpath)
+        if not os.path.isdir(base_path):
+            abort(400, description="current shared path is not a folder")
+
+    entries = {}
+
+    def add_file(path, archive_name, drive, relative, share_entry_id):
+        size = os.path.getsize(path)
+        entries.setdefault(archive_name, (path, archive_name, False, size, drive, relative, share_entry_id))
+
+    def walk(directory, archive_prefix, drive, root_relative, share_entry_id):
+        try:
+            with os.scandir(directory) as scan:
+                children = sorted(scan, key=lambda child: child.name.casefold())
+        except OSError:
+            abort(403, description="a shared folder cannot be read")
+        for child in children:
+            child_path = os.path.join(directory, child.name)
+            if _is_reparse_point(child_path):
+                continue
+            relative = "/".join(part for part in (root_relative, child.name) if part)
+            try:
+                _entry, resolved = resolve_shared_path(share, share_entry_id, relative)
+            except HTTPException:
+                continue
+            arc = f"{archive_prefix}/{child.name}" if archive_prefix else child.name
+            if child.is_dir(follow_symlinks=False):
+                entries.setdefault(arc + "/", (resolved, arc + "/", True, 0, drive, relative, share_entry_id))
+                walk(resolved, arc, drive, relative, share_entry_id)
+            elif child.is_file(follow_symlinks=False):
+                add_file(resolved, arc, drive, relative, share_entry_id)
+
+    for selection in selected_items:
+        if not isinstance(selection, dict):
+            abort(400, description="invalid shared selection")
+        entry = _share_entry_or_404(share, selection.get("entry_id"))
+        subpath = selection.get("subpath", "")
+        _entry, source = resolve_shared_path(share, entry.id, subpath)
+        if base_entry:
+            if base_entry.id != entry.id or not _path_contains(os.path.realpath(base_path), os.path.realpath(source)) \
+                    or os.path.normcase(os.path.realpath(source)) == os.path.normcase(os.path.realpath(base_path)):
+                abort(403, description="selection is outside the current shared folder")
+            archive_name = os.path.relpath(source, base_path).replace(os.sep, "/")
+        else:
+            archive_name = os.path.basename(source.rstrip(os.sep))
+            duplicate = archive_name in entries or any(name.split("/", 1)[0] == archive_name for name in entries)
+            if duplicate:
+                archive_name = f"{entry.drive[0]}-{archive_name}"
+
+        if os.path.isdir(source):
+            entries.setdefault(archive_name + "/", (source, archive_name + "/", True, 0,
+                                                      entry.drive, subpath, entry.id))
+            walk(source, archive_name, entry.drive, subpath, entry.id)
+        elif os.path.isfile(source):
+            add_file(source, archive_name, entry.drive, subpath, entry.id)
+        else:
+            abort(404)
+
+    values = list(entries.values())
+    file_count = sum(not item[2] for item in values)
+    total_bytes = sum(item[3] for item in values)
+    if not file_count or file_count > MAX_ZIP_FILES or total_bytes > MAX_ZIP_BYTES:
+        abort(413, description="the shared selection exceeds ZIP limits")
+    return values
+
+
+def create_public_share_ticket(share, action, entry_id=None, subpath="", selections=None,
+                               base_entry_id=None, base_subpath=""):
+    if action not in {"preview", "download", "archive"}:
+        abort(400, description="unsupported shared action")
+    token = secrets.token_urlsafe(32)
+    ticket = {"share_id": share.id, "action": action, "expires": time.time() + 3600,
+              "entry_id": None, "subpath": "", "archive_path": None,
+              "filename": None, "mimetype": None}
+    if action in {"preview", "download"}:
+        entry, path = resolve_shared_path(share, entry_id, subpath)
+        if not os.path.isfile(path):
+            abort(400, description="shared item is not a file")
+        extension = os.path.splitext(path)[1].lower()
+        if action == "preview" and extension not in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
+            abort(415, description="this file type cannot be previewed")
+        ticket.update(entry_id=entry.id, subpath=subpath,
+                      drive=entry.drive, relative_path="/".join(p for p in (entry.path, subpath) if p),
+                      filename=os.path.basename(path),
+                      mimetype=mimetypes.guess_type(path)[0] or "application/octet-stream")
+        _record_share_access(share, action, entry, ticket["relative_path"])
+    else:
+        entries = _public_archive_entries(share, selections or [], base_entry_id, base_subpath)
+        filename = f"sbm-share-{uuid.uuid4().hex}.zip"
+        os.makedirs(OUTGOING_DIR, exist_ok=True)
+        temporary = os.path.join(OUTGOING_DIR, filename + ".tmp")
+        archive_path = os.path.join(OUTGOING_DIR, filename)
+        archive_audit = []
+        try:
+            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+                for source, archive_name, is_dir, _size, drive, relative, share_entry_id in entries:
+                    if is_dir:
+                        archive.writestr(archive_name, "")
+                        continue
+                    # Recheck each member immediately before adding it.
+                    resolved = resolve_drive_path(drive, relative)
+                    if not os.path.isfile(resolved) or os.path.realpath(resolved) != os.path.realpath(source):
+                        continue
+                    archive.write(resolved, archive_name)
+                    archive_audit.append(ShareAccessEvent(share_id=share.id, action="download",
+                                                          drive=drive, path=relative))
+            os.replace(temporary, archive_path)
+            for offset in range(0, len(archive_audit), 500):
+                db.session.add_all(archive_audit[offset:offset + 500])
+                db.session.commit()
+        except Exception:
+            for candidate in (temporary, archive_path):
+                try:
+                    os.remove(candidate)
+                except OSError:
+                    pass
+            raise
+        _record_share_access(share, "archive")
+        ticket.update(archive_path=archive_path, filename="SBM-shared-files.zip")
+
+    with public_share_ticket_lock:
+        now = time.time()
+        for old_token, old_ticket in list(public_share_tickets.items()):
+            if old_ticket["expires"] < now:
+                if old_ticket.get("archive_path"):
+                    try:
+                        os.remove(old_ticket["archive_path"])
+                    except OSError:
+                        pass
+                public_share_tickets.pop(old_token, None)
+        public_share_tickets[token] = ticket
+    return token
+
+
+def public_share_ticket_response(token):
+    with public_share_ticket_lock:
+        ticket = public_share_tickets.get(token)
+    if not ticket or ticket["expires"] < time.time():
+        abort(404)
+    share = db.session.get(Share, ticket["share_id"])
+    if not _share_is_active(share):
+        abort(410)
+    if ticket["action"] == "archive":
+        path = ticket.get("archive_path")
+        if not path or not os.path.isfile(path):
+            abort(404)
+        response = send_file(path, mimetype="application/zip", as_attachment=True,
+                             download_name=ticket["filename"], conditional=True, max_age=0)
+    else:
+        entry, path = resolve_shared_path(share, ticket["entry_id"], ticket["subpath"])
+        if not os.path.isfile(path):
+            abort(404)
+        preview = ticket["action"] == "preview"
+        extension = os.path.splitext(path)[1].lower()
+        mimetype = ticket["mimetype"]
+        if preview and extension in IMAGE_EXTENSIONS:
+            path, mimetype = _image_preview_file(path)
+        response = send_file(path, mimetype=mimetype, as_attachment=not preview,
+                             download_name=ticket["filename"], conditional=True, max_age=0)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def cleanup_public_share_tickets():
+    with public_share_ticket_lock:
+        now = time.time()
+        for token, ticket in list(public_share_tickets.items()):
+            if ticket["expires"] < now:
+                if ticket.get("archive_path"):
+                    try:
+                        os.remove(ticket["archive_path"])
+                    except OSError:
+                        pass
+                public_share_tickets.pop(token, None)
+
+
+class PublicShareTicketCleanupWorker:
+    """Periodically discard expired public download tickets and staged ZIPs."""
+
+    def __init__(self, interval_seconds=300):
+        self.interval_seconds = max(30, int(interval_seconds))
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="sbm-share-ticket-cleanup", daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop_event.wait(self.interval_seconds):
+            try:
+                cleanup_public_share_tickets()
+            except Exception:
+                app.logger.exception("Public share ticket cleanup failed")
+
+    def shutdown(self):
+        self.stop_event.set()
+        if self.thread.is_alive() and threading.current_thread() is not self.thread:
+            self.thread.join(timeout=2)
+
+
+def start_public_share_cleanup_worker(interval_seconds=300):
+    cleanup_public_share_tickets()
+    worker = PublicShareTicketCleanupWorker(interval_seconds)
+    atexit.register(worker.shutdown)
+    return worker
 
 
 @app.route("/setup", methods=["GET", "POST"])

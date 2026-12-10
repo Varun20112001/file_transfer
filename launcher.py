@@ -70,6 +70,7 @@ class SBMTrayApp:
         self.audit_worker = None
         self.thumbnail_worker = None
         self.remote_control_worker = None
+        self.share_ticket_worker = None
         self.url_notification_queue = queue.Queue(maxsize=1)
         self.url_notification_stop = threading.Event()
         self.url_notification_thread = threading.Thread(
@@ -108,6 +109,7 @@ class SBMTrayApp:
         self.audit_worker = start_audit_flush_worker(sbm.app, interval_seconds=300)
         self.thumbnail_worker = sbm.start_thumbnail_cleanup_worker()
         self.remote_control_worker = sbm.start_remote_control_cleanup_worker()
+        self.share_ticket_worker = sbm.start_public_share_cleanup_worker()
         self.server_thread = threading.Thread(target=self.server.serve_forever,
                                               name="sbm-http-server", daemon=True)
         self.server_thread.start()
@@ -291,7 +293,7 @@ class SBMTrayApp:
             logging.exception("Tk URL notification window failed error=%s", type(exc).__name__)
 
     def _start_ngrok_tunnel(self) -> None:
-        """Launch ngrok as a managed child process for the clipboard-only port."""
+        """Launch ngrok as a managed child process for the loopback bridge."""
         executable = shutil.which("ngrok")
         if not executable:
             logging.warning("ngrok was not found on PATH; remote clipboard tunnel is disabled")
@@ -399,6 +401,7 @@ class SBMTrayApp:
             ("audit worker", self.audit_worker, "shutdown"),
             ("thumbnail worker", self.thumbnail_worker, "shutdown"),
             ("remote-control worker", self.remote_control_worker, "shutdown"),
+            ("public-share ticket cleanup worker", self.share_ticket_worker, "shutdown"),
             ("SBM server", self.server, "shutdown"),
             ("clipboard bridge", self.clipboard_bridge, "shutdown"),
         ):
