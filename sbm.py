@@ -1532,11 +1532,15 @@ def _public_archive_entries(share, selected_items, base_entry_id=None, base_subp
 
     entries = {}
 
-    def add_file(path, archive_name, drive, relative, share_entry_id):
-        size = os.path.getsize(path)
-        entries.setdefault(archive_name, (path, archive_name, False, size, drive, relative, share_entry_id))
+    def drive_relative(entry, subpath):
+        return "/".join(part for part in (entry.path, subpath) if part)
 
-    def walk(directory, archive_prefix, drive, root_relative, share_entry_id):
+    def add_file(path, archive_name, entry, subpath):
+        size = os.path.getsize(path)
+        entries.setdefault(archive_name, (path, archive_name, False, size, entry.drive,
+                                          drive_relative(entry, subpath), entry.id, subpath))
+
+    def walk(directory, archive_prefix, entry, root_subpath):
         try:
             with os.scandir(directory) as scan:
                 children = sorted(scan, key=lambda child: child.name.casefold())
@@ -1546,17 +1550,18 @@ def _public_archive_entries(share, selected_items, base_entry_id=None, base_subp
             child_path = os.path.join(directory, child.name)
             if _is_reparse_point(child_path):
                 continue
-            relative = "/".join(part for part in (root_relative, child.name) if part)
+            child_subpath = "/".join(part for part in (root_subpath, child.name) if part)
             try:
-                _entry, resolved = resolve_shared_path(share, share_entry_id, relative)
+                _entry, resolved = resolve_shared_path(share, entry.id, child_subpath)
             except HTTPException:
                 continue
             arc = f"{archive_prefix}/{child.name}" if archive_prefix else child.name
             if child.is_dir(follow_symlinks=False):
-                entries.setdefault(arc + "/", (resolved, arc + "/", True, 0, drive, relative, share_entry_id))
-                walk(resolved, arc, drive, relative, share_entry_id)
+                entries.setdefault(arc + "/", (resolved, arc + "/", True, 0, entry.drive,
+                                                  drive_relative(entry, child_subpath), entry.id, child_subpath))
+                walk(resolved, arc, entry, child_subpath)
             elif child.is_file(follow_symlinks=False):
-                add_file(resolved, arc, drive, relative, share_entry_id)
+                add_file(resolved, arc, entry, child_subpath)
 
     for selection in selected_items:
         if not isinstance(selection, dict):
@@ -1577,10 +1582,10 @@ def _public_archive_entries(share, selected_items, base_entry_id=None, base_subp
 
         if os.path.isdir(source):
             entries.setdefault(archive_name + "/", (source, archive_name + "/", True, 0,
-                                                      entry.drive, subpath, entry.id))
-            walk(source, archive_name, entry.drive, subpath, entry.id)
+                                                      entry.drive, drive_relative(entry, subpath), entry.id, subpath))
+            walk(source, archive_name, entry, subpath)
         elif os.path.isfile(source):
-            add_file(source, archive_name, entry.drive, subpath, entry.id)
+            add_file(source, archive_name, entry, subpath)
         else:
             abort(404)
 
@@ -1621,12 +1626,12 @@ def create_public_share_ticket(share, action, entry_id=None, subpath="", selecti
         archive_audit = []
         try:
             with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
-                for source, archive_name, is_dir, _size, drive, relative, share_entry_id in entries:
+                for source, archive_name, is_dir, _size, drive, relative, share_entry_id, share_subpath in entries:
                     if is_dir:
                         archive.writestr(archive_name, "")
                         continue
                     # Recheck each member immediately before adding it.
-                    resolved = resolve_drive_path(drive, relative)
+                    _entry, resolved = resolve_shared_path(share, share_entry_id, share_subpath)
                     if not os.path.isfile(resolved) or os.path.realpath(resolved) != os.path.realpath(source):
                         continue
                     archive.write(resolved, archive_name)
