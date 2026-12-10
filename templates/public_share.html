@@ -33,6 +33,7 @@
     .item-actions button { min-height:34px; padding:5px 9px; font-size:13px; }
     .empty { padding:35px 12px; text-align:center; color:var(--muted); }
     #gate { margin:26px 0; padding:20px; border:1px solid var(--line); border-radius:14px; background:#fffdf8; }
+    #missing-link { margin:26px 0; padding:20px; border:1px solid var(--line); border-radius:14px; background:#fffdf8; }
     #gate form { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
     #passcode { flex:1; min-width:200px; min-height:40px; border:1px solid var(--line); border-radius:9px; padding:8px 10px; font:inherit; }
     #preview { position:fixed; inset:0; z-index:10; display:grid; place-items:center; padding:48px 16px 20px; background:#15121dcc; }
@@ -56,6 +57,10 @@
     <p id="gate-error" role="alert" class="subtle"></p>
     <form id="gate-form"><input id="passcode" type="password" autocomplete="current-password" aria-label="Share passcode"><button class="primary">Continue</button></form>
   </section>
+  <section id="missing-link" hidden aria-live="polite">
+    <h2>This link is missing its access key</h2>
+    <p class="subtle">Ask the sender to copy and send the complete share link again. The access key is part of the link.</p>
+  </section>
   <section id="browser" hidden>
     <div class="toolbar">
       <button id="up" type="button" disabled>Up</button>
@@ -74,11 +79,20 @@
 (() => {
   const TOKEN_KEY = "sbm-share-token";
   const PASSCODE_KEY = "sbm-share-passcode";
-  let token = location.hash.length > 1 ? location.hash.slice(1) : sessionStorage.getItem(TOKEN_KEY);
-  let passcode = sessionStorage.getItem(PASSCODE_KEY) || "";
+  function storageRead(key) {
+    try { return window.sessionStorage.getItem(key) || ""; }
+    catch (_) { return ""; }
+  }
+  function storageWrite(key, value) {
+    try { window.sessionStorage.setItem(key, value); }
+    catch (_) { /* The share link remains usable without browser storage. */ }
+  }
+  let token = location.hash.length > 1 ? location.hash.slice(1) : storageRead(TOKEN_KEY);
+  let passcode = storageRead(PASSCODE_KEY);
   if (token) {
-    sessionStorage.setItem(TOKEN_KEY, token);
-    history.replaceState(null, "", location.pathname);
+    storageWrite(TOKEN_KEY, token);
+    // Keep the fragment in the URL so Safari can reload the page even if
+    // sessionStorage is unavailable. Fragments are not sent to the server.
   }
   const $ = id => document.getElementById(id);
   let current = { entry_id:null, subpath:"", name:"Shared items" };
@@ -178,7 +192,8 @@
     if (current.entry_id !== null) query.set("entry_id", current.entry_id);
     if (current.subpath) query.set("subpath", current.subpath);
     try {
-      const data = await api("/api/public-share/items" + (query.size ? "?" + query : ""));
+      const queryString = query.toString();
+      const data = await api("/api/public-share/items" + (queryString ? "?" + queryString : ""));
       $("gate").hidden = true; $("browser").hidden = false;
       $("heading").textContent = current.entry_id === null ? "Shared files" : current.name;
       render(data.items || [], data);
@@ -186,12 +201,12 @@
   }
   $("up").addEventListener("click", () => { if (backStack.length) { current = backStack.pop(); loadItems(); } });
   $("download-selected").addEventListener("click", downloadSelected);
-  $("gate-form").addEventListener("submit", event => { event.preventDefault(); passcode = $("passcode").value; sessionStorage.setItem(PASSCODE_KEY, passcode); $("gate-error").textContent = ""; loadItems(); });
+  $("gate-form").addEventListener("submit", event => { event.preventDefault(); passcode = $("passcode").value; storageWrite(PASSCODE_KEY, passcode); $("gate-error").textContent = ""; loadItems(); });
   function closePreview() { $("preview").hidden = true; $("preview-content").replaceChildren(); }
   $("preview-close").addEventListener("click", closePreview);
   $("preview").addEventListener("click", event => { if (event.target === $("preview")) closePreview(); });
   document.addEventListener("keydown", event => { if (event.key === "Escape" && !$("preview").hidden) closePreview(); });
-  if (!token) { status("This link is missing its share key. Ask the sender to copy a fresh link."); }
+  if (!token) { $("missing-link").hidden = false; }
   else { $("browser").hidden = false; loadItems(); }
 })();
 </script>
