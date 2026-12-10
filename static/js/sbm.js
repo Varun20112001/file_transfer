@@ -617,6 +617,7 @@ function updateDownloadSelection() {
     : "Nothing selected";
   $("downloadSelected").disabled = count === 0;
   $("downloadSelected").textContent = count ? "Save " + count + " item" + (count === 1 ? "" : "s") + " to phone" : "Save to phone";
+  $("shareSelected").disabled = count === 0 || libraryView !== "browse";
 }
 
 function getVisibleBrowseItems() {
@@ -998,6 +999,7 @@ function showLibraryView(view) {
   $("favoritesTab").classList.toggle("active", favorites);
   $("browseTab").setAttribute("aria-selected", String(!favorites));
   $("favoritesTab").setAttribute("aria-selected", String(favorites));
+  updateDownloadSelection();
   if (favorites) loadFavorites();
 }
 
@@ -1602,6 +1604,146 @@ $("downloadSelected").addEventListener("click", async () => {
     button.disabled = false;
     updateDownloadSelection();
   }
+});
+
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch (_) {
+    const input = document.createElement("textarea");
+    input.value = value; input.style.position = "fixed"; input.style.opacity = "0";
+    document.body.append(input); input.select(); document.execCommand("copy"); input.remove();
+  }
+}
+
+function openShareDialog() {
+  const selected = [...selectedDownloadItems.values()];
+  if (!selected.length) return;
+  $("shareSelectionSummary").textContent = `${selected.length} selected item${selected.length === 1 ? "" : "s"} from ${selectedDrive}. Selected folders include their current contents.`;
+  $("shareDialogStatus").textContent = "The link grants read-only access to these items.";
+  $("createdShareLink").hidden = true;
+  $("sharePasscode").value = "";
+  $("createShare").disabled = false;
+  $("createShare").textContent = "Create link";
+  $("shareDialog").showModal();
+}
+
+async function createShareFromSelection(event) {
+  event.preventDefault();
+  const button = $("createShare");
+  button.disabled = true;
+  $("shareDialogStatus").textContent = "Creating a secure link…";
+  try {
+    const response = await fetch("/api/share-links", {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({
+        expires_in_days: Number($("shareExpiry").value),
+        passcode: $("sharePasscode").value,
+        items: [...selectedDownloadItems.values()].map(item => ({drive: selectedDrive, path: item.path})),
+      }),
+    });
+    if (response.status === 401) return loginRedirect();
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not create a share link.");
+    $("shareLinkValue").value = result.url;
+    $("createdShareLink").hidden = false;
+    $("shareDialogStatus").textContent = `Link expires ${new Date(result.expires_at).toLocaleString()}. Save it now; SBM stores only a hash of the secret.`;
+    $("createShare").textContent = "Link created";
+    await copyText(result.url);
+    $("shareLinksPanel").open = true;
+    await loadShareLinks();
+  } catch (error) {
+    $("shareDialogStatus").textContent = error.message || "Could not create a share link.";
+    button.disabled = false;
+  }
+}
+
+async function loadShareLinks() {
+  const status = $("shareLinksStatus");
+  status.textContent = "Loading links…";
+  try {
+    const response = await fetch("/api/share-links");
+    if (response.status === 401) return loginRedirect();
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not load share links.");
+    renderShareLinks(data.shares || []);
+    status.textContent = "";
+  } catch (error) { status.textContent = error.message || "Could not load share links."; }
+}
+
+function renderShareLinks(shares) {
+  const container = $("shareLinksList");
+  container.replaceChildren();
+  if (!shares.length) {
+    const empty = document.createElement("p"); empty.className = "hint";
+    empty.textContent = "You have not created any share links yet."; container.append(empty); return;
+  }
+  for (const share of shares) {
+    const card = document.createElement("article"); card.className = "share-link-row";
+    const heading = document.createElement("div"); heading.className = "share-link-heading";
+    const title = document.createElement("strong");
+    title.textContent = share.entries.map(entry => `${entry.name} (${entry.drive})`).join(", ");
+    const state = document.createElement("span"); state.className = `share-state ${share.status}`; state.textContent = share.status;
+    heading.append(title, state);
+    const info = document.createElement("p"); info.className = "hint";
+    info.textContent = `Expires ${new Date(share.expires_at).toLocaleString()} · ${share.views} views · ${share.previews} previews · ${share.downloads} file downloads${share.has_passcode ? " · passcode protected" : ""}`;
+    const actions = document.createElement("div"); actions.className = "share-link-actions";
+    if (share.status === "active") {
+      const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Copy replacement link";
+      copy.title = "Rotates the secret and invalidates the previously copied link";
+      copy.addEventListener("click", async () => {
+        copy.disabled = true;
+        try {
+          const response = await fetch(`/api/share-links/${share.id}/refresh`, {method:"POST", headers:csrfHeaders(), body:"{}"});
+          const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not refresh link.");
+          await copyText(result.url); $("shareLinksStatus").textContent = "A replacement link was copied. The previous link no longer works.";
+        } catch (error) { $("shareLinksStatus").textContent = error.message; }
+        copy.disabled = false;
+      });
+      const revoke = document.createElement("button"); revoke.type = "button"; revoke.textContent = "Revoke";
+      revoke.addEventListener("click", async () => {
+        if (!window.confirm("Revoke this link now? Anyone using it will lose access.")) return;
+        revoke.disabled = true;
+        try {
+          const response = await fetch(`/api/share-links/${share.id}/revoke`, {method:"POST", headers:csrfHeaders(), body:"{}"});
+          const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not revoke link.");
+          await loadShareLinks();
+        } catch (error) { $("shareLinksStatus").textContent = error.message; revoke.disabled = false; }
+      });
+      actions.append(copy, revoke);
+    }
+    const details = document.createElement("details"); details.className = "share-activity";
+    const summary = document.createElement("summary"); summary.textContent = "Recent activity"; details.append(summary);
+    details.addEventListener("toggle", async () => {
+      if (!details.open || details.dataset.loaded) return;
+      details.dataset.loaded = "true";
+      const response = await fetch(`/api/share-links/${share.id}/events`);
+      const result = await response.json();
+      const list = document.createElement("ul");
+      for (const event of (result.events || [])) {
+        const line = document.createElement("li");
+        line.textContent = `${event.action} · ${event.drive || ""} ${event.path || ""} · ${new Date(event.created_at).toLocaleString()}`;
+        list.append(line);
+      }
+      if (!list.childElementCount) { const line = document.createElement("li"); line.textContent = "No recipient activity yet."; list.append(line); }
+      details.append(list);
+    });
+    card.append(heading, info, actions, details); container.append(card);
+  }
+}
+
+$("shareSelected").addEventListener("click", openShareDialog);
+$("shareForm").addEventListener("submit", createShareFromSelection);
+for (const id of ["shareDialogClose", "cancelShare"]) {
+  $(id).addEventListener("click", () => $("shareDialog").close());
+}
+$("copyShareLink").addEventListener("click", async () => {
+  await copyText($("shareLinkValue").value);
+  $("shareDialogStatus").textContent = "Share link copied.";
+});
+$("shareLinksPanel").addEventListener("toggle", () => {
+  if ($("shareLinksPanel").open) loadShareLinks();
 });
 
 if (new URLSearchParams(location.search).get("mode") === "phone") showTransferMode("download");

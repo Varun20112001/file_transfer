@@ -134,10 +134,17 @@
       <div class="browser-actions">
         <span id="selectionSummary">Nothing selected</span>
         <button class="primary" id="downloadSelected" type="button" disabled>Save to phone</button>
+        <button class="ghost small" id="shareSelected" type="button" disabled>Share link</button>
       </div>
       <p class="browser-status" id="browseStatus" role="status"></p>
       <div id="browseItems" class="browse-items"></div>
       </div>
+      <details id="shareLinksPanel" class="share-links-panel">
+        <summary>My share links</summary>
+        <p class="hint">Anyone with an active link can view and download only its listed items. Replacing a link invalidates the previous one.</p>
+        <p id="shareLinksStatus" class="browser-status" role="status"></p>
+        <div id="shareLinksList"></div>
+      </details>
       <div id="favoritesPanel" hidden>
         <div class="favorites-intro"><span class="favorite-spark" aria-hidden="true">✳</span><p>Your keepers, gathered across drives. Tap a folder to jump in, or open a file to preview.</p></div>
         <p class="browser-status" id="favoritesStatus" role="status"></p>
@@ -148,6 +155,30 @@
     {% if can_delete %}<p class="hint">The × control deletes an individual file after confirmation. Deletions are recorded in Audit history.</p>{% endif %}
   </section>
 </main>
+
+<dialog id="shareDialog" class="share-dialog" aria-labelledby="shareDialogTitle">
+  <form id="shareForm" method="dialog">
+    <button id="shareDialogClose" class="dialog-close" type="button" aria-label="Close">×</button>
+    <p class="eyebrow">PUBLIC SHARE LINK</p>
+    <h2 id="shareDialogTitle">Share selected items</h2>
+    <p id="shareSelectionSummary" class="hint"></p>
+    <label>Link expires
+      <select id="shareExpiry"><option value="1">In 1 day</option><option value="7" selected>In 7 days</option><option value="30">In 30 days</option></select>
+    </label>
+    <label>Optional passcode
+      <input id="sharePasscode" type="password" minlength="4" maxlength="64" autocomplete="new-password" placeholder="Leave blank to use the private link only">
+    </label>
+    <p id="shareDialogStatus" class="browser-status" role="status"></p>
+    <div id="createdShareLink" class="created-share-link" hidden>
+      <label for="shareLinkValue">Share URL</label>
+      <div><input id="shareLinkValue" readonly><button id="copyShareLink" type="button">Copy</button></div>
+    </div>
+    <div class="dialog-actions">
+      <button id="createShare" class="primary" type="submit">Create link</button>
+      <button id="cancelShare" class="ghost" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
 
   <div id="previewModal" class="preview-modal" hidden role="dialog" aria-modal="true" aria-label="Media preview">
   <button id="closePreview" class="preview-action preview-close" type="button" aria-label="Close preview" title="Close preview">
