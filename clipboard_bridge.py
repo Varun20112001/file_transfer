@@ -121,6 +121,14 @@ def public_share_items():
                    subpath=path, expires_at=share.expires_at.isoformat())
 
 
+@bridge_app.get("/api/public-share/thumbnail")
+def public_share_thumbnail():
+    share = _authorized_share()
+    entry_id = request.args.get("entry_id")
+    subpath = request.args.get("subpath", "")
+    return sbm.public_share_thumbnail_response(share, entry_id, subpath)
+
+
 @bridge_app.post("/api/public-share/tickets")
 def create_public_share_ticket():
     share = _authorized_share()

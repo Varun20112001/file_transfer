@@ -1494,6 +1494,23 @@ def list_public_share_items(share, entry_id=None, subpath=""):
     return items, entry.name if not subpath else os.path.basename(subpath)
 
 
+def public_share_thumbnail_response(share, entry_id, subpath=""):
+    """Serve a small cached image rendition after enforcing the share boundary."""
+    _entry, path = resolve_shared_path(share, entry_id, subpath)
+    if not os.path.isfile(path) or os.path.splitext(path)[1].lower() not in IMAGE_EXTENSIONS:
+        abort(415, description="thumbnail is available for shared images only")
+    cached_path, mimetype = _image_preview_file(path, max_dimension=256, quality=82)
+    try:
+        os.utime(cached_path, None)
+    except OSError:
+        pass
+    response = send_file(cached_path, mimetype=mimetype, max_age=0, conditional=True)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 def _record_share_access(share, action, entry=None, path=None):
     db.session.add(ShareAccessEvent(
         share_id=share.id, action=action,

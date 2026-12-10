@@ -2,46 +2,84 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <title>Shared files · SBM</title>
   <style>
-    :root { color-scheme: light; --ink:#201936; --paper:#fffaf0; --line:#ded8c9; --pine:#35624a; --lime:#d9ff4f; --muted:#625e68; }
+    :root { color-scheme:light; --ink:#201936; --paper:#f3efe5; --line:#ded8c9; --pine:#35624a; --lime:#d9ff4f; --muted:#625e68; --orange:#ff6b4a; --sky:#59d9ff; }
     * { box-sizing:border-box; }
-    body { margin:0; min-height:100vh; background:#f3efe5; color:var(--ink); font:16px/1.45 "Segoe UI",system-ui,sans-serif; }
+    body { margin:0; min-height:100vh; background:var(--paper); color:var(--ink); font:16px/1.45 "Segoe UI",system-ui,sans-serif; }
     main { width:min(900px,100%); margin:0 auto; padding:clamp(16px,4vw,40px); }
     header { padding:22px 0 16px; border-bottom:1px solid var(--line); }
-    .brand { display:flex; gap:11px; align-items:center; font-weight:700; }
-    .brand-mark { display:grid; place-items:center; width:34px; height:34px; border-radius:11px; background:var(--ink); color:var(--lime); font-size:13px; }
+    .brand { display:flex; align-items:center; gap:11px; font-weight:800; }
+    .brand-mark { display:grid; place-items:center; width:38px; height:38px; border-radius:12px; background:var(--ink); color:var(--lime); font-size:13px; }
     h1 { margin:15px 0 3px; font-size:clamp(25px,5vw,36px); letter-spacing:-.03em; }
+    h2 { margin:0 0 7px; font-size:20px; }
     .subtle { margin:0; color:var(--muted); font-size:14px; }
-    .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:20px 0 12px; }
     button { min-height:40px; border:1px solid var(--line); border-radius:10px; padding:8px 13px; background:#fffdf8; color:var(--ink); font:inherit; cursor:pointer; }
     button:hover { border-color:var(--pine); }
-    button:focus-visible,input:focus-visible { outline:3px solid #59d9ff; outline-offset:2px; }
+    button:focus-visible,input:focus-visible { outline:3px solid var(--sky); outline-offset:2px; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
     button.primary { border-color:var(--ink); background:var(--ink); color:#fffaf0; }
-    button.primary:disabled { opacity:.45; cursor:not-allowed; }
-    #crumb { min-width:80px; flex:1; font:13px Consolas,monospace; overflow-wrap:anywhere; }
-    #status { min-height:24px; margin:8px 0; color:var(--muted); }
+    .toolbar { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin:18px 0 10px; }
+    #crumb { min-width:90px; flex:1; overflow-wrap:anywhere; font:13px Consolas,monospace; }
+    .layout-toggle { display:inline-flex; gap:3px; padding:3px; border:1px solid var(--ink); border-radius:10px; background:#fffdf8; }
+    .layout-toggle button { min-height:34px; padding:5px 9px; border:0; border-radius:7px; font-size:13px; }
+    .layout-toggle button[aria-pressed="true"] { background:var(--ink); color:#fffaf0; }
+    #status { min-height:24px; margin:8px 0; color:var(--muted); overflow-wrap:anywhere; }
     #items { display:grid; gap:8px; }
-    .row { display:grid; grid-template-columns:32px minmax(0,1fr) auto; align-items:center; gap:12px; padding:12px; border:1px solid var(--line); border-radius:12px; background:#fffdf8; }
+    .row { position:relative; display:grid; grid-template-columns:22px 52px minmax(0,1fr) auto; align-items:center; gap:12px; min-width:0; padding:10px; border:1px solid var(--line); border-radius:12px; background:#fffdf8; }
     .row input { width:18px; height:18px; accent-color:var(--pine); }
+    .item-visual { display:grid; place-items:center; width:52px; height:52px; overflow:hidden; border-radius:8px; background:#e8e3d7; color:var(--ink); font-size:25px; }
+    .item-visual img { display:block; width:100%; height:100%; object-fit:cover; }
     .item-main { min-width:0; cursor:pointer; }
-    .item-name { display:block; overflow-wrap:anywhere; font-weight:650; }
+    .item-name { display:block; overflow-wrap:anywhere; font-weight:700; }
     .item-meta { display:block; margin-top:2px; color:var(--muted); font-size:13px; }
     .item-actions { display:flex; gap:6px; }
     .item-actions button { min-height:34px; padding:5px 9px; font-size:13px; }
-    .empty { padding:35px 12px; text-align:center; color:var(--muted); }
-    #gate { margin:26px 0; padding:20px; border:1px solid var(--line); border-radius:14px; background:#fffdf8; }
-    #missing-link { margin:26px 0; padding:20px; border:1px solid var(--line); border-radius:14px; background:#fffdf8; }
+    #items.grid-mode { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:10px 0; }
+    #items.grid-mode .row { grid-template-columns:minmax(0,1fr); grid-template-rows:145px auto auto; align-content:start; gap:7px; min-height:242px; padding:8px; }
+    #items.grid-mode .row > input { position:absolute; z-index:1; top:13px; left:13px; width:20px; height:20px; }
+    #items.grid-mode .item-visual { width:100%; height:145px; border-radius:8px; }
+    #items.grid-mode .item-main { align-self:start; }
+    #items.grid-mode .item-actions { justify-self:end; align-self:end; }
+    .empty { grid-column:1/-1; padding:35px 12px; text-align:center; color:var(--muted); }
+    #gate,#missing-link { margin:26px 0; padding:20px; border:1px solid var(--line); border-radius:14px; background:#fffdf8; }
     #gate form { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
     #passcode { flex:1; min-width:200px; min-height:40px; border:1px solid var(--line); border-radius:9px; padding:8px 10px; font:inherit; }
-    #preview { position:fixed; inset:0; z-index:10; display:grid; place-items:center; padding:48px 16px 20px; background:#15121dcc; }
-    #preview[hidden], [hidden] { display:none !important; }
-    #preview-close { position:absolute; top:12px; right:12px; color:white; background:#302b39; border-color:#625e68; }
-    #preview-content { max-width:min(100%,1200px); max-height:100%; }
-    #preview-content img,#preview-content video { display:block; max-width:100%; max-height:calc(100vh - 85px); object-fit:contain; }
-    @media(max-width:600px) { .row { grid-template-columns:28px minmax(0,1fr); } .item-actions { grid-column:2; } .toolbar button { flex:0 0 auto; } }
+    [hidden] { display:none !important; }
+    #preview { position:fixed; inset:0; z-index:10; display:grid; grid-template-rows:auto 1fr auto; padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 10px); background:#15121df2; color:#fffaf0; overscroll-behavior:contain; }
+    .preview-bar { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:8px; min-height:48px; }
+    .preview-bar button,.preview-nav { border:1px solid #756e7e; background:#302b39; color:#fffaf0; }
+    .preview-title { min-width:0; overflow:hidden; text-align:center; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+    .preview-nav { position:absolute; z-index:2; top:50%; display:grid; place-items:center; width:44px; height:54px; padding:0; transform:translateY(-50%); font-size:28px; }
+    #preview-previous { left:max(8px,env(safe-area-inset-left)); }
+    #preview-next { right:max(8px,env(safe-area-inset-right)); }
+    #preview-stage { position:relative; display:grid; place-items:center; min-height:0; overflow:hidden; touch-action:pan-y; }
+    #preview-content { display:grid; place-items:center; width:100%; height:100%; min-height:0; overflow:hidden; }
+    #preview-content img,#preview-content video { display:block; max-width:100%; max-height:100%; object-fit:contain; }
+    #preview-content img { transform-origin:center center; user-select:none; -webkit-user-select:none; -webkit-user-drag:none; touch-action:none; }
+    #preview-content video { width:auto; height:auto; touch-action:pan-y; }
+    #preview-message { position:absolute; top:50%; left:50%; width:max-content; max-width:min(85vw,460px); color:#fffaf0; text-align:center; transform:translate(-50%,-50%); }
+    .preview-footer { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:46px; }
+    .preview-footer button { border-color:#756e7e; background:#302b39; color:#fffaf0; }
+    .zoom-controls { display:flex; gap:6px; }
+    .zoom-controls button { min-width:40px; min-height:36px; padding:4px 8px; }
+    @media(min-width:720px) { #items.grid-mode { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+    @media(max-width:560px) {
+      main { padding:14px; }
+      .toolbar { gap:7px; }
+      #items.grid-mode { gap:7px; }
+      #items.grid-mode .row { grid-template-rows:120px auto auto; min-height:220px; }
+      #items.grid-mode .item-visual { height:120px; }
+      .preview-bar { grid-template-columns:auto minmax(0,1fr) auto; }
+      .preview-bar #preview-download { grid-column:2; grid-row:2; justify-self:center; min-height:34px; }
+      .preview-bar #preview-close { grid-column:3; grid-row:1; }
+      .preview-title { grid-column:2; grid-row:1; }
+      .preview-bar #preview-previous { grid-column:1; grid-row:1; }
+      .preview-nav { top:55%; width:38px; height:48px; }
+      .preview-footer { min-height:42px; }
+    }
   </style>
 </head>
 <body>
@@ -65,39 +103,61 @@
     <div class="toolbar">
       <button id="up" type="button" disabled>Up</button>
       <span id="crumb">Shared items</span>
+      <div class="layout-toggle" role="group" aria-label="File layout">
+        <button type="button" data-share-layout="list" aria-pressed="true">List</button>
+        <button type="button" data-share-layout="grid" aria-pressed="false">Grid</button>
+      </div>
       <button id="download-selected" class="primary" type="button" disabled>Download selected</button>
     </div>
     <p id="status" role="status"></p>
     <div id="items"></div>
   </section>
-  <div id="preview" role="dialog" aria-modal="true" aria-label="Shared media preview" hidden>
-    <button id="preview-close" type="button">Close</button>
-    <div id="preview-content"></div>
-  </div>
 </main>
+<div id="preview" role="dialog" aria-modal="true" aria-label="Shared media preview" hidden>
+  <div class="preview-bar">
+    <button id="preview-previous" type="button" aria-label="Previous media" title="Previous">‹</button>
+    <div id="preview-title" class="preview-title"></div>
+    <button id="preview-download" type="button">Download original</button>
+    <button id="preview-close" type="button" aria-label="Close preview">Close</button>
+  </div>
+  <button id="preview-next" class="preview-nav" type="button" aria-label="Next media" title="Next">›</button>
+  <div id="preview-stage"><div id="preview-content"></div><p id="preview-message" role="status" hidden></p></div>
+  <div class="preview-footer">
+    <div class="zoom-controls" id="zoom-controls" hidden>
+      <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+      <button id="zoom-reset" type="button" aria-label="Reset zoom">1×</button>
+      <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+    </div>
+    <span>Swipe or use the arrows to move through shared media</span>
+  </div>
+</div>
 <script>
 (() => {
   const TOKEN_KEY = "sbm-share-token";
   const PASSCODE_KEY = "sbm-share-passcode";
-  function storageRead(key) {
-    try { return window.sessionStorage.getItem(key) || ""; }
-    catch (_) { return ""; }
-  }
-  function storageWrite(key, value) {
-    try { window.sessionStorage.setItem(key, value); }
-    catch (_) { /* The share link remains usable without browser storage. */ }
-  }
+  const LAYOUT_KEY = "sbm-share-library-layout";
+  const MAX_ZOOM = 4;
+  const $ = id => document.getElementById(id);
+  function storageRead(key) { try { return window.sessionStorage.getItem(key) || ""; } catch (_) { return ""; } }
+  function storageWrite(key, value) { try { window.sessionStorage.setItem(key, value); } catch (_) { /* Storage is optional. */ } }
+  function preferenceRead() { try { return localStorage.getItem(LAYOUT_KEY) === "grid" ? "grid" : "list"; } catch (_) { return "list"; } }
+
   let token = location.hash.length > 1 ? location.hash.slice(1) : storageRead(TOKEN_KEY);
   let passcode = storageRead(PASSCODE_KEY);
-  if (token) {
-    storageWrite(TOKEN_KEY, token);
-    // Keep the fragment in the URL so Safari can reload the page even if
-    // sessionStorage is unavailable. Fragments are not sent to the server.
-  }
-  const $ = id => document.getElementById(id);
+  if (token) storageWrite(TOKEN_KEY, token);
   let current = { entry_id:null, subpath:"", name:"Shared items" };
   const backStack = [];
   let visibleItems = [];
+  let mediaItems = [];
+  let mediaIndex = -1;
+  let previewRequest = 0;
+  let previewReturnFocus = null;
+  let backgroundState = null;
+  let zoomState = null;
+  let lastTap = 0;
+  let thumbnailObserver = null;
+  const thumbnailUrls = new Set();
+  let layout = preferenceRead();
 
   function status(message) { $("status").textContent = message || ""; }
   function apiHeaders() {
@@ -125,68 +185,102 @@
     if (size < 1024*1024*1024) return (size/1024/1024).toFixed(1) + " MB";
     return (size/1024/1024/1024).toFixed(2) + " GB";
   }
-  function selected() {
-    return [...document.querySelectorAll(".share-select:checked")].map(input => visibleItems[Number(input.dataset.index)]);
-  }
+  function selected() { return [...document.querySelectorAll(".share-select:checked")].map(input => visibleItems[Number(input.dataset.index)]); }
   function updateSelection() { $("download-selected").disabled = selected().length === 0; }
-  function openPreview(item) {
-    return api("/api/public-share/tickets", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"preview",entry_id:item.entry_id,subpath:item.subpath}) })
-      .then(({url}) => {
-        const content = $("preview-content"); content.replaceChildren();
-        const media = document.createElement(item.type === "video" ? "video" : "img");
-        media.src = url; media.referrerPolicy = "no-referrer";
-        if (item.type === "video") { media.controls = true; media.playsInline = true; }
-        else media.alt = item.name;
-        content.append(media); $("preview").hidden = false; $("preview-close").focus();
-      });
+  function setLayout(next, persist=true) {
+    layout = next === "grid" ? "grid" : "list";
+    $("items").classList.toggle("grid-mode", layout === "grid");
+    document.querySelectorAll("[data-share-layout]").forEach(button => {
+      const active = button.dataset.shareLayout === layout;
+      button.setAttribute("aria-pressed", String(active));
+    });
+    if (persist) { try { localStorage.setItem(LAYOUT_KEY, layout); } catch (_) { /* Preference is optional. */ } }
   }
-  async function downloadOne(item) {
-    const {url} = await api("/api/public-share/tickets", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"download",entry_id:item.entry_id,subpath:item.subpath}) });
-    location.assign(url);
+  function revokeThumbnailUrls() {
+    if (thumbnailObserver) thumbnailObserver.disconnect();
+    thumbnailObserver = null;
+    for (const url of thumbnailUrls) URL.revokeObjectURL(url);
+    thumbnailUrls.clear();
   }
-  async function downloadSelected() {
-    const items = selected(); if (!items.length) return;
-    const button = $("download-selected"); button.disabled = true; status("Preparing ZIP…");
+  async function fetchThumbnail(image, item) {
+    if (image.dataset.loading || image.dataset.loaded) return;
+    image.dataset.loading = "true";
+    const query = new URLSearchParams({entry_id:String(item.entry_id), subpath:item.subpath || ""});
     try {
-      const {url} = await api("/api/public-share/tickets", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
-        action:"archive", items:items.map(item => ({entry_id:item.entry_id,subpath:item.subpath})),
-        base_entry_id:current.entry_id, base_subpath:current.subpath,
-      }) });
-      location.assign(url);
-    } catch (error) { status(error.message); button.disabled = false; }
+      const response = await fetch("/api/public-share/thumbnail?" + query.toString(), {
+        headers:apiHeaders(), cache:"no-store", referrerPolicy:"no-referrer",
+      });
+      if (!response.ok) throw new Error("thumbnail unavailable");
+      const objectUrl = URL.createObjectURL(await response.blob());
+      thumbnailUrls.add(objectUrl);
+      image.src = objectUrl;
+      image.dataset.loaded = "true";
+    } catch (_) {
+      image.parentElement.textContent = "▧";
+      image.parentElement.setAttribute("aria-label", "Photo thumbnail unavailable");
+    } finally { delete image.dataset.loading; }
+  }
+  function observeThumbnail(image, item) {
+    if ("IntersectionObserver" in window) {
+      if (!thumbnailObserver) thumbnailObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          thumbnailObserver.unobserve(entry.target);
+          fetchThumbnail(entry.target, entry.target.shareItem);
+        }
+      }, {rootMargin:"180px"});
+      image.shareItem = item;
+      thumbnailObserver.observe(image);
+    } else fetchThumbnail(image, item);
   }
   function render(items, data) {
+    revokeThumbnailUrls();
     visibleItems = items;
+    mediaItems = items.filter(item => item.type === "image" || item.type === "video");
     $("items").replaceChildren();
     $("crumb").textContent = current.name;
     $("up").disabled = backStack.length === 0;
     $("download-selected").disabled = true;
+    if (data.expires_at) $("expiry").textContent = "Link expires " + new Date(data.expires_at).toLocaleString();
     if (!items.length) {
-      const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "This shared folder is empty or no longer available."; $("items").append(empty); return;
+      const empty = document.createElement("div"); empty.className = "empty";
+      empty.textContent = "This shared folder is empty or no longer available.";
+      $("items").append(empty); status(""); return;
     }
     items.forEach((item, index) => {
       const row = document.createElement("article"); row.className = "row";
-      const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.className = "share-select"; checkbox.dataset.index = index; checkbox.setAttribute("aria-label", "Select " + item.name); checkbox.addEventListener("change", updateSelection);
+      const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.className = "share-select";
+      checkbox.dataset.index = index; checkbox.setAttribute("aria-label", "Select " + item.name);
+      checkbox.addEventListener("change", updateSelection);
+      const visual = document.createElement("span"); visual.className = "item-visual"; visual.setAttribute("aria-hidden", "true");
+      if (item.type === "image") {
+        const thumb = document.createElement("img"); thumb.alt = ""; thumb.loading = "lazy";
+        visual.append(thumb); observeThumbnail(thumb, item);
+      } else visual.textContent = item.type === "directory" ? "▱" : item.type === "video" ? "▶" : "◇";
       const main = document.createElement("div"); main.className = "item-main"; main.tabIndex = 0;
       const name = document.createElement("span"); name.className = "item-name"; name.textContent = item.name;
-      const meta = document.createElement("span"); meta.className = "item-meta"; meta.textContent = item.type === "directory" ? "Folder" : sizeLabel(item.size);
-      main.append(name,meta);
+      const meta = document.createElement("span"); meta.className = "item-meta";
+      meta.textContent = item.type === "directory" ? "Folder" : sizeLabel(item.size);
+      main.append(name, meta);
       const actions = document.createElement("div"); actions.className = "item-actions";
       const activate = () => {
-        if (item.type === "directory") { backStack.push(current); current = {entry_id:item.entry_id,subpath:item.subpath,name:item.name}; loadItems(); }
-        else if (item.type === "image" || item.type === "video") openPreview(item).catch(error => status(error.message));
-        else downloadOne(item).catch(error => status(error.message));
+        if (item.type === "directory") { backStack.push(current); current = {entry_id:item.entry_id, subpath:item.subpath, name:item.name}; loadItems(); }
+        else if (item.type === "image" || item.type === "video") openPreview(item);
+        else downloadOne(item);
       };
-      main.addEventListener("click", activate); main.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } });
+      main.addEventListener("click", activate);
+      main.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } });
       if (item.type !== "directory") {
-        const save = document.createElement("button"); save.type = "button"; save.textContent = "Download"; save.addEventListener("click", () => downloadOne(item).catch(error => status(error.message))); actions.append(save);
+        const save = document.createElement("button"); save.type = "button"; save.textContent = "Download";
+        save.addEventListener("click", () => downloadOne(item)); actions.append(save);
       }
-      row.append(checkbox, main, actions); $("items").append(row);
+      row.append(checkbox, visual, main, actions); $("items").append(row);
     });
-    if (data.expires_at) $("expiry").textContent = "Link expires " + new Date(data.expires_at).toLocaleString();
+    setLayout(layout, false);
     status("");
   }
   async function loadItems() {
+    $("browser").hidden = false;
     status("Loading shared items…");
     const query = new URLSearchParams();
     if (current.entry_id !== null) query.set("entry_id", current.entry_id);
@@ -194,20 +288,203 @@
     try {
       const queryString = query.toString();
       const data = await api("/api/public-share/items" + (queryString ? "?" + queryString : ""));
-      $("gate").hidden = true; $("browser").hidden = false;
+      $("gate").hidden = true; $("missing-link").hidden = true; $("browser").hidden = false;
       $("heading").textContent = current.entry_id === null ? "Shared files" : current.name;
       render(data.items || [], data);
     } catch (error) { if (error.message) status(error.message); }
   }
-  $("up").addEventListener("click", () => { if (backStack.length) { current = backStack.pop(); loadItems(); } });
+  async function downloadOne(item) {
+    try {
+      const {url} = await api("/api/public-share/tickets", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"download", entry_id:item.entry_id, subpath:item.subpath})});
+      location.assign(url);
+    } catch (error) { status(error.message); }
+  }
+  async function downloadSelected() {
+    const items = selected(); if (!items.length) return;
+    const button = $("download-selected"); button.disabled = true; status("Preparing ZIP…");
+    try {
+      const {url} = await api("/api/public-share/tickets", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
+        action:"archive", items:items.map(item => ({entry_id:item.entry_id, subpath:item.subpath})),
+        base_entry_id:current.entry_id, base_subpath:current.subpath,
+      })});
+      location.assign(url);
+    } catch (error) { status(error.message); button.disabled = false; }
+  }
+
+  function lockBackground() {
+    if (backgroundState) return;
+    const body = document.body, root = document.documentElement;
+    backgroundState = {scrollY:window.scrollY, bodyPosition:body.style.position, bodyTop:body.style.top,
+      bodyLeft:body.style.left, bodyRight:body.style.right, bodyWidth:body.style.width,
+      bodyOverflow:body.style.overflow, rootOverflow:root.style.overflow};
+    body.style.position = "fixed"; body.style.top = `-${backgroundState.scrollY}px`;
+    body.style.left = "0"; body.style.right = "0"; body.style.width = "100%"; body.style.overflow = "hidden";
+    root.style.overflow = "hidden";
+  }
+  function unlockBackground() {
+    if (!backgroundState) return;
+    const state = backgroundState; backgroundState = null;
+    const body = document.body, root = document.documentElement;
+    body.style.position = state.bodyPosition; body.style.top = state.bodyTop;
+    body.style.left = state.bodyLeft; body.style.right = state.bodyRight;
+    body.style.width = state.bodyWidth; body.style.overflow = state.bodyOverflow;
+    root.style.overflow = state.rootOverflow;
+    window.scrollTo(0, state.scrollY);
+  }
+  function closePreview() {
+    previewRequest++;
+    const video = $("preview-content").querySelector("video");
+    if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
+    $("preview").hidden = true; $("preview-content").replaceChildren(); $("preview-message").hidden = true;
+    $("zoom-controls").hidden = true; zoomState = null; mediaItems = visibleItems.filter(item => item.type === "image" || item.type === "video"); mediaIndex = -1;
+    unlockBackground(); if (previewReturnFocus && previewReturnFocus.isConnected) previewReturnFocus.focus({preventScroll:true});
+    previewReturnFocus = null;
+  }
+  function applyZoom(scale, x=0, y=0) {
+    if (!zoomState) return;
+    const image = zoomState.image, stage = $("preview-stage");
+    zoomState.scale = Math.max(1, Math.min(MAX_ZOOM, scale));
+    if (zoomState.scale === 1) { x = 0; y = 0; }
+    const maxX = Math.max(0, (image.offsetWidth * zoomState.scale - stage.clientWidth) / 2);
+    const maxY = Math.max(0, (image.offsetHeight * zoomState.scale - stage.clientHeight) / 2);
+    zoomState.x = Math.max(-maxX, Math.min(maxX, x));
+    zoomState.y = Math.max(-maxY, Math.min(maxY, y));
+    image.style.transform = zoomState.scale === 1 ? "" : `translate(${zoomState.x}px,${zoomState.y}px) scale(${zoomState.scale})`;
+    $("zoom-controls").hidden = false;
+    $("zoom-reset").textContent = zoomState.scale === 1 ? "1×" : Math.round(zoomState.scale * 100) + "%";
+    $("zoom-out").disabled = zoomState.scale <= 1.01; $("zoom-in").disabled = zoomState.scale >= MAX_ZOOM;
+  }
+  function zoomAt(scale, clientX, clientY) {
+    if (!zoomState) return;
+    const rect = $("preview-stage").getBoundingClientRect();
+    const fx = (clientX ?? rect.left + rect.width/2) - rect.left - rect.width/2;
+    const fy = (clientY ?? rect.top + rect.height/2) - rect.top - rect.height/2;
+    const next = Math.max(1, Math.min(MAX_ZOOM, scale));
+    const imageX = (fx - zoomState.x) / zoomState.scale;
+    const imageY = (fy - zoomState.y) / zoomState.scale;
+    applyZoom(next, fx - imageX * next, fy - imageY * next);
+  }
+  function updatePreviewNavigation() {
+    $("preview-previous").disabled = mediaIndex <= 0;
+    $("preview-next").disabled = mediaIndex < 0 || mediaIndex >= mediaItems.length - 1;
+    $("preview-previous").hidden = mediaItems.length < 2;
+    $("preview-next").hidden = mediaItems.length < 2;
+  }
+  async function showMedia(index) {
+    if (index < 0 || index >= mediaItems.length) return;
+    mediaIndex = index; const item = mediaItems[index]; const request = ++previewRequest;
+    const title = mediaItems.length > 1 ? `${item.name} · ${index + 1} of ${mediaItems.length}` : item.name;
+    $("preview-title").textContent = title; $("preview-message").hidden = true;
+    $("preview-content").replaceChildren(); zoomState = null; $("zoom-controls").hidden = true; updatePreviewNavigation();
+    try {
+      const {url} = await api("/api/public-share/tickets", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"preview", entry_id:item.entry_id, subpath:item.subpath})});
+      if (request !== previewRequest || $("preview").hidden) return;
+      const media = document.createElement(item.type === "video" ? "video" : "img");
+      media.src = url; media.referrerPolicy = "no-referrer";
+      if (item.type === "video") {
+        media.controls = true; media.preload = "metadata";
+        media.addEventListener("error", () => { if (request === previewRequest) showPreviewMessage("This video format may not be supported by this browser."); }, {once:true});
+      } else {
+        media.alt = item.name; media.draggable = false;
+        media.addEventListener("load", () => { if (request === previewRequest) { zoomState = {image:media,scale:1,x:0,y:0,gesture:null,lastTap:0}; applyZoom(1); } }, {once:true});
+        media.addEventListener("error", () => { if (request === previewRequest) showPreviewMessage("This image preview could not be loaded."); }, {once:true});
+      }
+      $("preview-content").append(media);
+      $("preview-download").onclick = () => downloadOne(item);
+    } catch (error) { if (request === previewRequest) showPreviewMessage(error.message || "Could not open this preview."); }
+  }
+  function showPreviewMessage(message) { $("preview-message").textContent = message; $("preview-message").hidden = false; }
+  function openPreview(item) {
+    mediaItems = visibleItems.filter(candidate => candidate.type === "image" || candidate.type === "video");
+    mediaIndex = mediaItems.findIndex(candidate => candidate.entry_id === item.entry_id && candidate.subpath === item.subpath);
+    if (mediaIndex < 0) { mediaItems = [item]; mediaIndex = 0; }
+    previewReturnFocus = document.activeElement; lockBackground(); $("preview").hidden = false;
+    showMedia(mediaIndex); $("preview-close").focus({preventScroll:true});
+  }
+  function moveMedia(direction) { if (mediaIndex + direction >= 0 && mediaIndex + direction < mediaItems.length) showMedia(mediaIndex + direction); }
+  function changeFolderUp() { if (backStack.length) { current = backStack.pop(); loadItems(); } }
+
+  $("up").addEventListener("click", changeFolderUp);
   $("download-selected").addEventListener("click", downloadSelected);
-  $("gate-form").addEventListener("submit", event => { event.preventDefault(); passcode = $("passcode").value; storageWrite(PASSCODE_KEY, passcode); $("gate-error").textContent = ""; loadItems(); });
-  function closePreview() { $("preview").hidden = true; $("preview-content").replaceChildren(); }
   $("preview-close").addEventListener("click", closePreview);
-  $("preview").addEventListener("click", event => { if (event.target === $("preview")) closePreview(); });
-  document.addEventListener("keydown", event => { if (event.key === "Escape" && !$("preview").hidden) closePreview(); });
-  if (!token) { $("missing-link").hidden = false; }
-  else { $("browser").hidden = false; loadItems(); }
+  $("preview-previous").addEventListener("click", () => moveMedia(-1));
+  $("preview-next").addEventListener("click", () => moveMedia(1));
+  $("zoom-in").addEventListener("click", () => zoomAt((zoomState?.scale || 1) * 1.5));
+  $("zoom-out").addEventListener("click", () => zoomAt((zoomState?.scale || 1) / 1.5));
+  $("zoom-reset").addEventListener("click", () => zoomAt(1));
+  $("preview-download").addEventListener("click", () => { if (mediaItems[mediaIndex]) downloadOne(mediaItems[mediaIndex]); });
+  $("preview-stage").addEventListener("touchstart", event => {
+    if (event.touches.length >= 2 && zoomState) {
+      const a=event.touches[0], b=event.touches[1], rect=$("preview-stage").getBoundingClientRect();
+      const fx=(a.clientX+b.clientX)/2-rect.left-rect.width/2, fy=(a.clientY+b.clientY)/2-rect.top-rect.height/2;
+      zoomState.gesture={type:"pinch",distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),scale:zoomState.scale,
+        imageX:(fx-zoomState.x)/zoomState.scale,imageY:(fy-zoomState.y)/zoomState.scale};
+      event.preventDefault();
+    } else if (event.touches.length === 1) {
+      const t=event.touches[0];
+      if (zoomState) zoomState.gesture={type:zoomState.scale>1?"pan":"swipe",x:t.clientX,y:t.clientY,offsetX:zoomState.x,offsetY:zoomState.y};
+      else zoomState={gesture:{type:"swipe",x:t.clientX,y:t.clientY},image:null,scale:1,x:0,y:0};
+    }
+  }, {passive:false});
+  $("preview-stage").addEventListener("touchmove", event => {
+    if (event.touches.length===1 && zoomState?.gesture?.type==="pinch") {
+      const t=event.touches[0]; zoomState.gesture={type:"pan",x:t.clientX,y:t.clientY,offsetX:zoomState.x,offsetY:zoomState.y};
+    } else if (event.touches.length>=2 && zoomState?.gesture?.type==="pinch") {
+      const a=event.touches[0], b=event.touches[1], g=zoomState.gesture, rect=$("preview-stage").getBoundingClientRect();
+      const scale=Math.max(1,Math.min(MAX_ZOOM,g.scale*Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)/Math.max(1,g.distance)));
+      const fx=(a.clientX+b.clientX)/2-rect.left-rect.width/2, fy=(a.clientY+b.clientY)/2-rect.top-rect.height/2;
+      applyZoom(scale,fx-g.imageX*scale,fy-g.imageY*scale); event.preventDefault();
+    } else if (event.touches.length===1 && zoomState?.gesture?.type==="pan" && zoomState.scale>1) {
+      const t=event.touches[0],g=zoomState.gesture; applyZoom(zoomState.scale,g.offsetX+t.clientX-g.x,g.offsetY+t.clientY-g.y); event.preventDefault();
+    }
+  }, {passive:false});
+  $("preview-stage").addEventListener("touchend", event => {
+    if (event.touches.length===1 && zoomState?.gesture?.type==="pinch") {
+      const t=event.touches[0]; zoomState.gesture={type:"pan",x:t.clientX,y:t.clientY,offsetX:zoomState.x,offsetY:zoomState.y}; return;
+    }
+    if (event.touches.length) return;
+    const gesture=zoomState?.gesture; if (!gesture) return;
+    if (gesture.type==="swipe" && event.changedTouches.length===1) {
+      const t=event.changedTouches[0],dx=t.clientX-gesture.x,dy=t.clientY-gesture.y;
+      if (Math.abs(dx)>50 && Math.abs(dx)>Math.abs(dy)*1.2) { moveMedia(dx<0?1:-1); return; }
+      if (Math.abs(dx)<12 && Math.abs(dy)<12 && zoomState.image) {
+        const now=performance.now(); if (now-zoomState.lastTap<320) zoomAt(zoomState.scale>1?1:2.25,t.clientX,t.clientY);
+        zoomState.lastTap=now;
+      }
+    }
+    if (zoomState) zoomState.gesture=null;
+  }, {passive:true});
+  $("preview-stage").addEventListener("wheel", event => {
+    if (!zoomState?.image) return;
+    event.preventDefault(); zoomAt(zoomState.scale * (event.deltaY < 0 ? 1.2 : 1/1.2), event.clientX, event.clientY);
+  }, {passive:false});
+  $("preview-stage").addEventListener("pointerdown", event => {
+    if (!zoomState?.image || event.pointerType !== "mouse" || zoomState.scale <= 1 || event.button !== 0) return;
+    zoomState.gesture={type:"mouse-pan",pointerId:event.pointerId,x:event.clientX,y:event.clientY,offsetX:zoomState.x,offsetY:zoomState.y};
+    event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault();
+  });
+  $("preview-stage").addEventListener("pointermove", event => {
+    if (zoomState?.gesture?.type !== "mouse-pan" || zoomState.gesture.pointerId !== event.pointerId) return;
+    const g=zoomState.gesture; applyZoom(zoomState.scale,g.offsetX+event.clientX-g.x,g.offsetY+event.clientY-g.y);
+  });
+  for (const eventName of ["pointerup","pointercancel"]) $("preview-stage").addEventListener(eventName, event => {
+    if (zoomState?.gesture?.pointerId === event.pointerId) zoomState.gesture=null;
+  });
+  $("preview-stage").addEventListener("touchcancel", () => { if(zoomState) zoomState.gesture=null; }, {passive:true});
+  document.addEventListener("keydown", event => {
+    if ($("preview").hidden) return;
+    if (event.key === "Escape") { event.preventDefault(); closePreview(); }
+    if (event.key === "ArrowLeft") { event.preventDefault(); moveMedia(-1); }
+    if (event.key === "ArrowRight") { event.preventDefault(); moveMedia(1); }
+    if (zoomState?.image && (event.key === "+" || event.key === "=")) { event.preventDefault(); zoomAt(zoomState.scale*1.5); }
+    if (zoomState?.image && event.key === "-") { event.preventDefault(); zoomAt(zoomState.scale/1.5); }
+    if (zoomState?.image && event.key === "0") { event.preventDefault(); zoomAt(1); }
+  });
+  $("gate-form").addEventListener("submit", event => { event.preventDefault(); passcode=$("passcode").value; storageWrite(PASSCODE_KEY,passcode); $("gate-error").textContent=""; loadItems(); });
+  document.querySelectorAll("[data-share-layout]").forEach(button => button.addEventListener("click", () => setLayout(button.dataset.shareLayout)));
+  setLayout(layout, false);
+  if (!token) $("missing-link").hidden = false;
+  else loadItems();
 })();
 </script>
 </body>
